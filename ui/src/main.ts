@@ -6,9 +6,10 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { LANGS, ago, attempt, base_name, call, confirm, date, delta, h, loadLang, num, path, s, say, setHome, size, t, toast, type Msg } from "./lib";
 import { kindsBar, lineChart, spark, type Outside, type Point, type Share } from "./charts";
 import { goTo, mapPage } from "./map";
+import { slicePanel } from "./slice";
 import appIcon from "../../src-tauri/icons/128x128@2x.png";
 
-type Status = { disk: { total: number; free: number; used: number }; files: number; outside: Outside; scanned_at: number; scanning: boolean; ready: boolean; full_access: boolean; home: string; reclaim: number; forecast: { state: "early"; days: number } | { state: "steady" } | { state: "full"; days: number; per_day: number } };
+type Status = { disk: { total: number; free: number; used: number }; files: number; outside: Outside; scanned_at: number; scanning: boolean; ready: boolean; full_access: boolean; home: string; reclaim: number; trash: number | null; forecast: { state: "early"; days: number } | { state: "steady" } | { state: "full"; days: number; per_day: number } };
 type Changes = { since: number; before: number | null; now: number; grown: Growth[]; shrunk: Growth[] };
 type Auto = { on: boolean; days: number; free_gb: number };
 type Item = { path: string; title: string; kind: string; size: number; mtime: number; level: "safe" | "review" | "blocked"; what: Msg; why: Msg[]; branch: string | null; picked: boolean; done: boolean; busy: string | null };
@@ -44,6 +45,7 @@ const app = document.getElementById("app")!;
 const main = h("main");
 const nav = h("nav", { class: "nav" });
 const foot = h("div", { class: "foot" });
+const bin = h("button", { class: "bin", onclick: () => void openTrash() });
 let name: Name = "home";
 let page: Page | undefined;
 let st: Status;
@@ -122,11 +124,24 @@ function changesPage(): Page {
 }
 
 function homePage(): Page {
-  const hero = h("section"), chart = h("section"), grown = h("section"), alerts = h("section"), finds = h("section", { class: "finds" });
-  main.append(header(t("nav.home")), hero, finds, h("div", { class: "cols" }, chart, h("div", null, alerts, grown)));
+  const hero = h("section"), detail = h("section"), chart = h("section"), grown = h("section"), finds = h("section", { class: "finds" });
+  main.append(header(t("nav.home")), hero, detail, finds, h("div", { class: "cols" }, chart, grown));
   let kinds: Share[] = [];
+  let items: Item[] = [];
+  let part = "";
+  const drawPart = slicePanel<Item>(detail, {
+    map: toMap,
+    safe: (p) => items.filter((i) => i.level === "safe" && !i.busy && (i.kind !== "worktree" || i.done) && (i.path === p || i.path.startsWith(p + "/"))),
+    sum,
+    clean: async (v) => { if (await cleanItems(v, false)) void refresh(); },
+  }, () => pick(part));
+  const showPart = () => attempt(() => drawPart(part, { outside: st.outside, free: st.disk.free, access: st.full_access }));
+  /** Повторное нажатие на тот же цвет закрывает подробности. */
+  const pick = (key: string) => { part = part === key ? "" : key; drawHero(); void showPart(); };
+  main.onkeydown = (e) => { if (e.key === "Escape" && part && !document.querySelector("dialog[open]")) pick(part); };
   const drawHero = () => {
     const d = st.disk;
+    const held = (document.activeElement as HTMLElement | null)?.dataset?.part;
     hero.replaceChildren(
       h("div", { class: "hero" },
         h("div", null, h("div", { class: "big" }, size(d.free)), h("p", { class: "muted" }, t("home.free_of", { total: size(d.total) }),
@@ -134,14 +149,16 @@ function homePage(): Page {
         h("div", { class: "reclaim" }, h("div", null, h("b", null, size(st.reclaim)), h("p", { class: "muted" }, t("home.reclaim"))),
           h("button", { onclick: () => show("clean") }, t("home.review")),
           h("button", { class: "primary", disabled: !st.reclaim, onclick: async () => { const v = (await call<Item[]>("junk")).filter((i) => i.picked && i.level === "safe" && !i.busy); if (v.length && await cleanItems(v, false)) void refresh(); } }, t("home.clean_now")))),
-      kindsBar(kinds, st.outside, d.free, false),
+      kindsBar(kinds, st.outside, d.free, false, { on: part, go: pick }),
       updateNotice(),
       !st.full_access && h("div", { class: "notice" }, h("p", null, h("b", null, t("access.title")), " ", t("access.text")),
         h("button", { onclick: () => call("open_access_settings") }, t("access.open"))) || "");
+    if (held) hero.querySelector<HTMLElement>(`[data-part="${held}"]`)?.focus();
   };
   /** Самое крупное из того, с чем можно что-то сделать прямо сейчас. */
   const drawFinds = async () => {
-    const [items, big, [, grew]] = await Promise.all([call<Item[]>("junk"), call<Item[]>("big_files"), call<[number, Growth[]]>("growth", { days: 1 })]);
+    let big: Item[];
+    [items, big] = await Promise.all([call<Item[]>("junk"), call<Item[]>("big_files")]);
     type Find = { size: number; name: Node | string; note: Node | string; does: [string, () => unknown][] };
     const list: Find[] = [];
     for (const k of ORDER) {
@@ -157,10 +174,9 @@ function homePage(): Page {
       const quick = k !== "worktree" && k !== "trash" && k !== "backup";
       list.push({ size: sum(v), name: t("junk." + k), note: t("find.items", { n: num(v.length) }), does: quick ? [look, [t("home.clean_now"), async () => { if (await cleanItems(v, false)) void refresh(); }]] : [look] });
     }
-    for (const g of grew.slice(0, 2)) list.push({ size: g.now - g.before, name: h("bdi", null, base_name(g.path)), note: h("span", null, `${size(g.before)} → ${size(g.now)} ${t("period.day")}`), does: [[t("nav.map"), () => toMap(g.path)], [t("ui.reveal"), () => attempt(() => call("reveal", { path: g.path }))]] });
     for (const i of big.slice(0, 2)) list.push({ size: i.size, name: h("bdi", null, i.title), note: path(i.path), does: [[t("cloud.send"), () => offload(i.path, i.size)], [t("ui.reveal"), () => attempt(() => call("reveal", { path: i.path }))]] });
     list.sort((a, b) => b.size - a.size);
-    finds.replaceChildren(...(list.length ? [h("h2", null, t("home.findings")), h("ul", { class: "rows" }, list.slice(0, 6).map((f) =>
+    finds.replaceChildren(...(list.length ? [h("h2", null, t("home.findings")), h("p", { class: "muted small" }, t("home.findings_hint")), h("ul", { class: "rows" }, list.slice(0, 6).map((f) =>
       h("li", { class: "find" }, h("div", null, h("b", null, f.name), " ", h("span", { class: "muted" }, f.note)), h("b", { class: "n" }, size(f.size)),
         h("div", { class: "row end" }, f.does.map(([label, go]) => h("button", { onclick: go }, label))))))] : []));
   };
@@ -168,32 +184,40 @@ function homePage(): Page {
     const pts = await call<Point[]>("history", { key: "disk", days });
     chart.replaceChildren(h("div", { class: "row head" }, h("h2", null, t("home.history")), seg([1, 7, 30, 365], days, period, (d) => { days = d; void drawChart(); void drawGrown(); })), lineChart(pts, t("home.history"), 230));
   };
+  /** Рост и уведомления о нём одним списком: у каждой папки один нынешний размер. */
   const drawGrown = async () => {
-    const [since, list] = await call<[number, Growth[]]>("growth", { days: Math.min(days, 35) });
-    grown.replaceChildren(h("h2", null, t("home.grown")),
-      list.length ? h("ul", { class: "rows" }, list.slice(0, 8).map((g) => growthRow(g))) : h("p", { class: "muted" }, t("home.grown_empty")),
-      since ? h("p", { class: "muted small" }, t("home.since", { date: date(since, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) })) : "");
-  };
-  const drawAlerts = async () => {
-    const [list, set] = await Promise.all([call<[number, { growth: Growth }][]>("alerts"), call<Settings>("settings")]);
+    const [[since, list], told, set] = await Promise.all([
+      call<[number, Growth[]]>("growth", { days: Math.min(days, 35) }), call<[number, { growth: Growth }][]>("alerts"), call<Settings>("settings")]);
     const quiet = new Set(set.quiet.map((q) => q.path));
-    alerts.replaceChildren(...(list.length ? [h("h2", null, t("home.alerts")), h("ul", { class: "rows alert" }, list.slice(0, 4).map(([ts, a]) => {
-      const p = a.growth.path;
-      const hush = (n: number) => async () => { await attempt(() => call("set_quiet", { path: p, days: n })); void drawAlerts(); };
-      const row = growthRow(a.growth, ago(ts));
-      row.append(quiet.has(p) ? h("p", { class: "muted small" }, t("rule.quiet")) : h("div", { class: "row" }, h("button", { class: "link", onclick: hush(7) }, t("rule.pause")), h("button", { class: "link", onclick: hush(0) }, t("rule.exclude"))));
-      return row;
-    }))] : []));
+    const inside = (a: string, b: string) => a === b || a.startsWith(b + "/");
+    type Row = { g: Growth; alert?: [number, string] };
+    const rows: Row[] = list.map((g) => ({ g }));
+    for (const [ts, { growth: g }] of told) {
+      const same = rows.find((r) => inside(g.path, r.g.path) || inside(r.g.path, g.path));
+      if (same) same.alert ??= [ts, g.path];
+      // Папка со своим правилом могла не попасть в общее сравнение. Уже уменьшившуюся не показываем.
+      else if (ts > Date.now() / 1000 - days * 86400 && g.now - g.before > 3e8) rows.push({ g, alert: [ts, g.path] });
+    }
+    rows.sort((a, b) => b.g.now - b.g.before - (a.g.now - a.g.before));
+    grown.replaceChildren(h("h2", null, t("home.grown")),
+      h("p", { class: "muted small" }, since ? t("home.since", { date: date(since, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) }) : ""),
+      rows.length ? h("ul", { class: "rows alert" }, rows.slice(0, 8).map(({ g, alert }) => {
+        const row = growthRow(g, alert && t("home.told", { ago: ago(alert[0]) }));
+        const hush = (n: number) => async () => { await attempt(() => call("set_quiet", { path: alert![1], days: n })); void drawGrown(); };
+        if (alert) row.append(quiet.has(alert[1]) ? h("p", { class: "muted small" }, t("rule.quiet")) : h("div", { class: "row" }, h("button", { class: "link", onclick: hush(7) }, t("rule.pause")), h("button", { class: "link", onclick: hush(0) }, t("rule.exclude"))));
+        return row;
+      })) : h("p", { class: "muted" }, t("home.grown_empty")));
   };
   const refresh = async () => {
     kinds = (await call<{ kinds: Share[] }>("inside", { path: "/" }).catch(() => ({ kinds: [] }))).kinds;
     // Пока человек читает подсказку на полоске, её не перерисовываем.
     if (!hero.querySelector(".tip:not([hidden])")) drawHero();
-    await Promise.all([drawFinds(), drawChart(), drawGrown(), drawAlerts()]);
+    await Promise.all([drawFinds(), drawChart(), drawGrown()]);
+    if (part) await showPart();
   };
   drawHero();
   void refresh();
-  return { refresh };
+  return { refresh, close: () => (main.onkeydown = null) };
 }
 
 const ORDER = ["artifact", "app_cache", "dev_cache", "xcode", "worktree", "logs", "download", "backup", "agent_history", "trash"];
@@ -524,12 +548,39 @@ function autoEditor(a: Auto) {
 }
 
 function footer(files?: number) {
+  bin.replaceChildren(icon("M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"), h("span", null, t("junk.trash")), h("b", { class: "n" }, st.trash === null ? t("map.denied") : size(st.trash)));
   foot.replaceChildren(...(st.scanning || files !== undefined ? [t("scan.now", { n: num(files ?? 0) })] : [t("scan.files", { n: num(st.files) })]));
 }
 async function update() {
   st = await call<Status>("status");
   setHome(st.home);
   footer();
+}
+
+/** Корзина: что в ней лежит, и очистка после подтверждения. */
+async function openTrash() {
+  if (st.trash === null) {
+    if (await confirm(t("junk.trash"), h("p", null, t("trash.no_access")), t("access.open"))) await call("open_access_settings");
+    return;
+  }
+  const list = await attempt(() => call<{ name: string; ino: number; size: number }[]>("trash_list"));
+  if (!list) return;
+  if (!list.length) return toast(t("trash.empty"));
+  const total = size(list.reduce((a, i) => a + i.size, 0));
+  const ok = await confirm(t("trash.title", { size: total }), [
+    h("p", null, t("trash.note")),
+    h("p", null, h("button", { onclick: () => attempt(() => call("reveal", { path: st.home + "/.Trash/" + list[0].name })) }, t("ui.reveal"))),
+    h("ul", { class: "going" }, list.slice(0, 100).map((i) => h("li", null, h("bdi", null, i.name), h("b", { class: "n" }, size(i.size))))),
+    list.length > 100 && h("p", { class: "muted" }, t("trash.more", { n: num(list.length - 100) })),
+  ], t("trash.do"), true);
+  if (!ok) return;
+  bin.disabled = true;
+  const left = await attempt(() => call<number>("trash_empty", { seen: list.map((i) => [i.name, i.ino]) }));
+  bin.disabled = false;
+  if (left === undefined) return;
+  toast(left ? t("trash.left", { n: num(left) }) : t("clean.done_forever", { size: total }), left > 0);
+  await update();
+  void page?.refresh();
 }
 
 /** Маленькое окно рядом с Системными настройками. */
@@ -539,10 +590,12 @@ async function helperWindow() {
   const icon = h("img", { src: appIcon, alt: "Space Safer", draggable: true });
   // Браузерное перетаскивание отменяем: вместо него система начинает тащить само приложение.
   icon.addEventListener("dragstart", (e) => { e.preventDefault(); void call("drag_app"); });
-  const steps = location.hash === "#helper-steps";
-  const text = h("div", null,
-    steps ? h("ol", null, h("li", null, t("helper.open")), h("li", null, t("helper.title"))) : h("h2", null, t("helper.title")),
-    h("p", { class: "muted" }, t("helper.text")));
+  const plus = location.hash === "#helper-steps";
+  // С macOS 27.3 список не принимает перетаскивание: программу кладут в окно выбора, которое открывает «+».
+  const step = (key: string, now: boolean) => h("li", { class: now ? "" : "muted", "aria-current": now ? "step" : undefined }, t(key));
+  const steps = (dialog: boolean) => h("ol", null, step("helper.open", !dialog), step("helper.plus", !dialog), step("helper.drop", dialog), step("helper.switch", false));
+  const text = h("div", null, ...(plus ? [steps(false)] : [h("h2", null, t("helper.title")), h("p", { class: "muted" }, t("helper.text"))]));
+  if (plus) await listen<boolean>("dialog", (e) => text.replaceChildren(steps(e.payload)));
   document.body.dataset.tauriDragRegion = "";
   app.replaceChildren(icon, text, h("button", { class: "x", "aria-label": t("ui.cancel"), onclick: () => call("close_helper") }, "✕"));
   await listen("granted", () => { icon.draggable = false; text.replaceChildren(h("h2", null, t("helper.done")), h("p", { class: "muted" }, t("access.on"))); });
@@ -552,7 +605,7 @@ async function start() {
   if (location.hash.startsWith("#helper")) return helperWindow();
   await loadLang((await call<Settings>("settings")).lang_now);
   await update();
-  app.replaceChildren(h("div", { class: "rail" }, h("div", { class: "lights", "data-tauri-drag-region": true }), nav, foot), main);
+  app.replaceChildren(h("div", { class: "rail" }, h("div", { class: "lights", "data-tauri-drag-region": true }), nav, bin, foot), main);
   show(location.hash.slice(1));
   let last = 0, timer = 0;
   // Обновления приходят пачками: страницу перерисовываем не чаще раза в три секунды.

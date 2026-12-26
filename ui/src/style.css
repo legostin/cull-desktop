@@ -50,7 +50,10 @@ input[type=checkbox] { width: 15px; height: 15px; margin: 0; accent-color: var(-
 .nav button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .nav button.on { background: color-mix(in srgb, var(--ink) 10%, transparent); font-weight: 600; }
 .ico { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-.foot { margin-top: auto; color: var(--muted); font-size: 12px; padding: 0 9px; }
+.foot { color: var(--muted); font-size: 12px; padding: 0 9px; }
+.bin { margin-top: auto; margin-bottom: 8px; display: flex; align-items: center; gap: 9px; border: 0; background: none; text-align: start; padding: 7px 9px; white-space: normal; }
+.bin:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.bin .n { margin-inline-start: auto; font-weight: 550; }
 
 main { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0 26px; overflow: auto; }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0 14px; flex: none; min-height: 60px; }
@@ -221,3 +224,15 @@ dialog { width: 560px; }
 .opt.col .rule { padding-inline-start: 27px; max-width: 420px; }
 [hidden] { display: none !important; }
 .scroll > .row.head { margin: 12px 0 4px; }
+.kinds .bar button { min-width: 7px; flex-basis: 0; padding: 0; border: 0; border-radius: 4px; transition: filter .12s, opacity .12s; }
+.kinds .bar button:hover { filter: brightness(.88); }
+.kinds .bar.some button:not([aria-expanded=true]) { opacity: .45; }
+.tip .do { opacity: .7; }
+.legend li > button { display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 1px 3px; margin: -1px -3px; }
+.legend li > button > i { width: 9px; height: 9px; border-radius: 3px; }
+.legend li > button[aria-expanded=true] span { color: var(--ink); }
+.slice { margin-top: 14px; padding: 12px 14px; background: var(--soft); border-radius: 10px; display: grid; gap: 6px; justify-items: start; }
+.slice > .head, .slice > ul { width: 100%; }
+.slice h2 .muted { font-weight: 400; }
+.slice .find { grid-template-columns: minmax(0, 1fr) 80px 400px; }
+.helper ol .muted { font-weight: 400; }

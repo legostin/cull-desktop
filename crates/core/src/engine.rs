@@ -232,7 +232,14 @@ impl Engine {
             for e in list.entries.iter().filter(|e| e.dir) {
                 let p = scan::join(&real, &e.name);
                 if (deep || !known.contains(&e.name)) && !skip.contains(user_path(&p)) {
-                    fresh.insert(e.name.clone(), scan::scan(&p, &skip, if deep { 8 } else { 2 }, &quiet));
+                    let sub = {
+                        let t = self.tree.read().unwrap();
+                        let old = t.child(id, &e.name);
+                        scan::scan_beside(&p, &skip, if deep { 8 } else { 2 }, &quiet, &|key| {
+                            t.counted(key, old) || fresh.values().any(|f: &Tree| f.links.contains_key(&key))
+                        })
+                    };
+                    fresh.insert(e.name.clone(), sub);
                 }
             }
             self.tree.write().unwrap().refresh(id, list, fresh);

@@ -15,6 +15,7 @@ pub mod kind;
 pub mod layout;
 pub mod msg;
 pub mod scan;
+pub mod slice;
 pub mod sys;
 pub mod tree;
 pub mod watch;

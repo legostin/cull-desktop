@@ -68,6 +68,80 @@ fn clones_count_once() {
 }
 
 #[test]
+fn new_clones_add_nothing_between_scans() {
+    let (_d, r) = tmp();
+    let (_s, snap) = tmp();
+    file(format!("{r}/app/a.bin"), 4 * M);
+    file(format!("{r}/app/b.bin"), 3 * M);
+    let e = Engine::new(&r, HashSet::new(), format!("{snap}/s").into());
+    e.full_scan();
+    let size = || e.tree.read().unwrap().nodes[0].size;
+    sh(Path::new(&r), "mkdir -p tmp && cp -cR app tmp/c1 && cp -cR app tmp/c2 && cp -cR app tmp/c3");
+    e.refresh([(r.clone(), false)].into());
+    assert_eq!(size(), 7 * M as u64, "новая папка с клонами");
+    // Глубокое перечитывание папки, где данные числятся, не должно их потерять.
+    e.refresh([(r.clone(), true)].into());
+    assert_eq!(size(), 7 * M as u64);
+    e.refresh([(format!("{r}/tmp"), true)].into());
+    assert_eq!(size(), 7 * M as u64);
+}
+
+#[test]
+fn emptying_trash_spares_what_came_later() {
+    use safer_core::clean::{empty_trash, trash_entries};
+    let (_d, h) = tmp();
+    assert!(trash_entries(&h).is_err(), "Корзины нет или она закрыта");
+    file(format!("{h}/.Trash/old/x.bin"), 10);
+    file(format!("{h}/.Trash/same.txt"), 10);
+    file(format!("{h}/keep.txt"), 10);
+    let seen = trash_entries(&h).unwrap();
+    assert_eq!(seen.len(), 2);
+    file(format!("{h}/.Trash/later.txt"), 10);
+    // Другой файл под тем же именем человек не видел.
+    file(format!("{h}/new.txt"), 10);
+    fs::rename(format!("{h}/new.txt"), format!("{h}/.Trash/same.txt")).unwrap();
+    assert_eq!(empty_trash(&h, &seen).unwrap(), 0);
+    let mut left: Vec<_> = trash_entries(&h).unwrap().into_iter().map(|e| e.0).collect();
+    left.sort();
+    assert_eq!(left, ["later.txt", "same.txt"]);
+    assert!(Path::new(&format!("{h}/keep.txt")).exists());
+}
+
+#[test]
+fn browser_copies_belong_to_the_browser() {
+    let (_d, r) = tmp();
+    file(format!("{r}/z/Chrome.app/x.bin"), 4 * M);
+    sh(Path::new(&r), "mkdir -p a/c.code_sign_clone/1 && cp -c z/Chrome.app/x.bin a/c.code_sign_clone/1/x.bin");
+    let t = full(&r);
+    let size = |p: &str| t.nodes[t.find(&format!("{r}/{p}")).unwrap() as usize].size;
+    assert_eq!((size("a"), size("z")), (0, 4 * M as u64));
+}
+
+#[test]
+fn slice_names_the_places() {
+    let (_d, h) = tmp();
+    file(format!("{h}/Movies/a.mov"), 9 * M);
+    file(format!("{h}/Movies/b.mov"), 6 * M);
+    file(format!("{h}/dev/web/package.json"), 10);
+    file(format!("{h}/dev/web/node_modules/x.mov"), 8 * M); // это зависимости, а не видео
+    file(format!("{h}/mixed/clip.mp4"), 3 * M);
+    file(format!("{h}/mixed/base.db"), 9 * M);
+    let t = full(&h);
+    let run = |k: &[&str]| {
+        let k: Vec<String> = k.iter().map(|x| x.to_string()).collect();
+        let (v, total) = safer_core::slice::pieces(&t, &h, &k, 40);
+        let v: Vec<_> = v.into_iter().map(|p| (p.path[h.len()..].to_string(), p.size / M as u64)).collect();
+        (v, total / M as u64)
+    };
+    assert_eq!(run(&["video"]), (vec![("/Movies/a.mov".into(), 9), ("/Movies/b.mov".into(), 6), ("/mixed/clip.mp4".into(), 3)], 18));
+    assert_eq!(run(&["deps"]), (vec![("/dev/web/node_modules".into(), 8)], 8));
+    // Сумма совпадает с тем, что показывает полоска.
+    for s in safer_core::kind::breakdown(&t, 0) {
+        assert_eq!(safer_core::slice::pieces(&t, &h, &[s.kind.to_string()], 40).1, s.size, "{}", s.kind);
+    }
+}
+
+#[test]
 fn refresh_equals_full_scan() {
     let (_d, r) = tmp();
     let (_s, snap) = tmp();

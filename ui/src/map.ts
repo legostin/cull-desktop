@@ -128,6 +128,7 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
     side.replaceChildren(
       h("h2", null, h("bdi", null, p === "/" ? t("map.disk") : base_name(p))),
       h("p", { class: "muted" }, size(bytes)),
+      p.endsWith(".code_sign_clone") ? h("p", null, t("what.sign_clone")) : "",
       h("div", { class: "row" },
         p !== current && d.children.length > 0 && h("button", { onclick: () => enter(p) }, t("map.open")),
         h("button", { onclick: () => attempt(() => call("reveal", { path: p })) }, t("ui.reveal")),

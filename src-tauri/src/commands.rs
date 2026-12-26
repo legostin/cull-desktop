@@ -33,6 +33,8 @@ pub struct Status {
     full_access: bool,
     home: String,
     reclaim: u64,
+    /// Без полного доступа Корзину не прочитать, тогда размера нет.
+    trash: Option<u64>,
     forecast: Forecast,
 }
 
@@ -54,6 +56,7 @@ pub async fn status(s: State<'_, Shared>) -> Result<Status, Msg> {
             full_access: s.full_access.load(Acquire),
             home: s.home.clone(),
             reclaim: s.reclaim.load(Acquire),
+            trash: trash_size(&s),
             forecast: forecast(&pts, disk.free),
         }
     })
@@ -145,6 +148,31 @@ pub async fn inside(s: State<'_, Shared>, path: String) -> Result<Inside, Msg> {
     .await?
 }
 
+#[derive(Serialize)]
+pub struct Slice {
+    total: u64,
+    pieces: Vec<safer_core::slice::Piece>,
+}
+
+/// Что стоит за одним цветом полоски на обзоре.
+#[tauri::command]
+pub async fn slice(s: State<'_, Shared>, kinds: Vec<String>) -> Result<Slice, Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        let t = s.engine.tree.read().unwrap();
+        let (pieces, total) = safer_core::slice::pieces(&t, &s.home, &kinds, 40);
+        Slice { total, pieces }
+    })
+    .await
+}
+
+/// Тома самой macOS и место, которое она освободит сама.
+#[tauri::command]
+pub async fn volumes(s: State<'_, Shared>) -> Result<(Vec<(&'static str, u64)>, u64), Msg> {
+    let s = s.inner().clone();
+    heavy(move || (sys::neighbours(&s.engine.root), sys::purgeable(&s.engine.root))).await
+}
+
 /// Папки, которые прочитать не удалось: сначала папки пользователя.
 #[tauri::command]
 pub async fn denied(s: State<'_, Shared>) -> Result<Vec<String>, Msg> {
@@ -202,6 +230,7 @@ pub async fn clean(app: AppHandle, s: State<'_, Shared>, paths: Vec<String>, for
         });
         let gone: Vec<String> = out.iter().filter(|o| o.error.is_none()).map(|o| o.path.clone()).collect();
         s.engine.removed(&gone);
+        s.engine.removed(&[in_trash(&s)]);
         tidy::log(&s, "clean", &out);
         s.cleaning.store(false, Release);
         s.find_junk(0);
@@ -226,9 +255,60 @@ pub async fn trash_path(app: AppHandle, s: State<'_, Shared>, path: String) -> R
         clean::same_object(&path, ino)?;
         let back = clean::trash(&path)?;
         tidy::log(&s, "map", &[Outcome { path: path.clone(), size, error: None, back }]);
-        s.engine.removed(&[path]);
+        s.engine.removed(&[path, in_trash(&s)]);
         let _ = app.emit("changed", ());
         Ok(())
+    })
+    .await?
+}
+
+fn in_trash(s: &Shared) -> String {
+    format!("{}/.Trash/x", s.home)
+}
+
+fn trash_size(s: &Shared) -> Option<u64> {
+    let t = s.engine.tree.read().unwrap();
+    let n = &t.nodes[t.find(&format!("{}/.Trash", s.home))? as usize];
+    (!n.has(F_DENIED)).then_some(n.size)
+}
+
+#[derive(Serialize)]
+pub struct Trashed {
+    name: String,
+    ino: u64,
+    size: u64,
+}
+
+#[tauri::command]
+pub async fn trash_list(s: State<'_, Shared>) -> Result<Vec<Trashed>, Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        let list = clean::trash_entries(&s.home)?;
+        s.engine.removed(&[in_trash(&s)]);
+        let t = s.engine.tree.read().unwrap();
+        let size = |name: &str| t.find(&format!("{}/.Trash/{name}", s.home)).map_or(0, |i| t.nodes[i as usize].size);
+        let mut v: Vec<Trashed> = list.into_iter().map(|(name, ino)| Trashed { size: size(&name), name, ino }).collect();
+        v.sort_by_key(|x| std::cmp::Reverse(x.size));
+        Ok(v)
+    })
+    .await?
+}
+
+/// Стирает навсегда. Окно перед этим показывает список и спрашивает подтверждение.
+#[tauri::command]
+pub async fn trash_empty(app: AppHandle, s: State<'_, Shared>, seen: Vec<(String, u64)>) -> Result<usize, Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        if s.cleaning.swap(true, AcqRel) {
+            return Err(Msg::new("err.busy"));
+        }
+        let left = clean::empty_trash(&s.home, &seen);
+        s.engine.removed(&[in_trash(&s)]);
+        s.cleaning.store(false, Release);
+        s.find_junk(0);
+        tray::update(&app, &s);
+        let _ = app.emit("changed", ());
+        left
     })
     .await?
 }
@@ -531,9 +611,21 @@ pub async fn growth(s: State<'_, Shared>, days: i64) -> Result<(i64, Vec<Growth>
 }
 
 #[tauri::command]
-pub fn alerts(s: State<'_, Shared>) -> Result<Vec<(i64, serde_json::Value)>, Msg> {
-    let v = s.history.lock().unwrap().alerts(30).map_err(Msg::os)?;
-    Ok(v.into_iter().filter_map(|(ts, j)| serde_json::from_str(&j).ok().map(|j| (ts, j))).collect())
+pub async fn alerts(s: State<'_, Shared>) -> Result<Vec<(i64, serde_json::Value)>, Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        let v = s.history.lock().unwrap().alerts(30).map_err(Msg::os)?;
+        let t = s.engine.tree.read().unwrap();
+        // Размер берём нынешний: с момента уведомления папка могла измениться.
+        let fresh = |j: String| {
+            let mut j: serde_json::Value = serde_json::from_str(&j).ok()?;
+            let size = t.find(j["growth"]["path"].as_str()?).map_or(0, |i| t.nodes[i as usize].size);
+            j["growth"]["now"] = size.into();
+            Some(j)
+        };
+        Ok(v.into_iter().filter_map(|(ts, j)| fresh(j).map(|j| (ts, j))).collect())
+    })
+    .await?
 }
 
 #[derive(Serialize)]

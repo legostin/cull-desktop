@@ -21,7 +21,7 @@ const ATTR_CMNEXT_CLONE_REFCNT: u32 = 0x0000_1000;
 const FSOPT_NOFOLLOW: u64 = 1;
 const FSOPT_ATTR_CMN_EXTENDED: u64 = 0x20;
 /// Отличает идентификатор клона от номера inode.
-const CLONE: u64 = 1 << 63;
+pub const CLONE: u64 = 1 << 63;
 
 #[repr(C)]
 struct AttrList {
@@ -49,6 +49,12 @@ unsafe extern "C" {
         size: libc::size_t,
         options: u32,
     ) -> libc::c_int;
+    fn fsgetpath(
+        buf: *mut libc::c_char,
+        size: libc::size_t,
+        fsid: *const libc::fsid_t,
+        id: u64,
+    ) -> libc::ssize_t;
     fn setiopolicy_np(iotype: libc::c_int, scope: libc::c_int, policy: libc::c_int) -> libc::c_int;
 }
 
@@ -248,6 +254,73 @@ pub fn volume_used(mount: &str) -> Option<u64> {
     let mut buf = [0u8; 12];
     let r = unsafe { getattrlist(c.as_ptr(), &list, buf.as_mut_ptr().cast(), buf.len(), 0) };
     (r == 0 && u32_at(&buf, 0) == 12).then(|| u64_at(&buf, 4))
+}
+
+/// Где лежит файл с таким номером на томе `root`. Клоны APFS помнят номер файла, с которого сняты.
+pub fn path_of(root: &str, ino: u64) -> Option<String> {
+    let c = CString::new(root).ok()?;
+    let mut s: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c.as_ptr(), &mut s) } != 0 {
+        return None;
+    }
+    let mut buf = [0u8; 4096];
+    let n = unsafe { fsgetpath(buf.as_mut_ptr().cast(), buf.len(), &s.f_fsid, ino) };
+    let end = buf.iter().position(|b| *b == 0)?;
+    (n > 0).then(|| String::from_utf8(buf[..end].to_vec()).ok())?
+}
+
+/// Тома, которые делят место с диском данных: имя для показа и занятое место.
+pub fn neighbours(mount: &str) -> Vec<(&'static str, u64)> {
+    // disk3s1s1 и disk3s1 — один том: первый это его запечатанный снимок.
+    let volume = |dev: &str| {
+        let d = dev.trim_start_matches("/dev/disk");
+        let mut p = d.split('s');
+        Some((p.next()?.to_string(), p.next()?.to_string()))
+    };
+    let mut raw: *mut libc::statfs = std::ptr::null_mut();
+    let n = unsafe { libc::getmntinfo(&mut raw, libc::MNT_NOWAIT) };
+    if n <= 0 || raw.is_null() {
+        return vec![];
+    }
+    let text = |c: &[libc::c_char]| unsafe { std::ffi::CStr::from_ptr(c.as_ptr()) }.to_string_lossy().into_owned();
+    let all: Vec<(String, String)> = unsafe { std::slice::from_raw_parts(raw, n as usize) }
+        .iter()
+        .map(|m| (text(&m.f_mntfromname), text(&m.f_mntonname)))
+        .collect();
+    let Some(me) = all.iter().find(|m| m.1 == mount).and_then(|m| volume(&m.0)) else { return vec![] };
+    let mut seen = std::collections::HashSet::from([me.1.clone()]);
+    let mut out = Vec::new();
+    for (dev, at) in &all {
+        let Some((disk, part)) = volume(dev) else { continue };
+        if disk != me.0 || !seen.insert(part) {
+            continue;
+        }
+        let name = match at.rsplit('/').next().unwrap_or("") {
+            "" | "mnt1" => "macos",
+            "VM" => "swap",
+            "Preboot" => "boot",
+            "Update" => "update",
+            "Recovery" => "recovery",
+            _ => continue,
+        };
+        out.extend(volume_used(at).map(|b| (name, b)));
+    }
+    out.sort_by_key(|x| std::cmp::Reverse(x.1));
+    out
+}
+
+/// Сколько macOS готова освободить сама: копии из облака, старые снимки, загруженные обновления.
+pub fn purgeable(path: &str) -> u64 {
+    use objc2_foundation::{NSArray, NSNumber, NSString, NSURL, NSURLVolumeAvailableCapacityForImportantUsageKey as KEY};
+    let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+    let key = unsafe { KEY };
+    let all = url
+        .resourceValuesForKeys_error(&NSArray::from_slice(&[key]))
+        .ok()
+        .and_then(|v| v.objectForKey(key))
+        .and_then(|v| v.downcast::<NSNumber>().ok())
+        .map_or(0, |n| n.unsignedLongLongValue());
+    all.saturating_sub(disk_space(path).map_or(u64::MAX, |d| d.free))
 }
 
 /// Полный доступ к диску есть, если читается база TCC. Запросов у пользователя это не вызывает.

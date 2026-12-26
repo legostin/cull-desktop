@@ -134,6 +134,28 @@ pub fn restore(path: &str, back: &str, ino: u64) -> Result<(), Msg> {
 }
 
 /// Удаляет без возможности вернуть.
+/// Что лежит в Корзине: имя и номер файла.
+pub fn trash_entries(home: &str) -> Result<Vec<(String, u64)>, Msg> {
+    let dir = format!("{home}/.Trash");
+    let m = std::fs::symlink_metadata(&dir).map_err(|_| "trash.no_access")?;
+    if !m.is_dir() {
+        return Err("err.path".into());
+    }
+    let list = std::fs::read_dir(&dir).map_err(|_| "trash.no_access")?;
+    Ok(list
+        .flatten()
+        .filter_map(|e| Some((e.file_name().into_string().ok()?, e.metadata().ok()?.ino())))
+        .filter(|e| e.0 != ".DS_Store")
+        .collect())
+}
+
+/// Стирает из Корзины только то, что человек видел в списке: попавшее туда позже остаётся.
+/// Возвращает, сколько стереть не удалось.
+pub fn empty_trash(home: &str, seen: &[(String, u64)]) -> Result<usize, Msg> {
+    let now = trash_entries(home)?;
+    Ok(now.iter().filter(|e| seen.contains(e) && erase(&format!("{home}/.Trash/{}", e.0)).is_err()).count())
+}
+
 pub fn erase(path: &str) -> Result<(), Msg> {
     let m = std::fs::symlink_metadata(path).map_err(|e| Msg::os(e))?;
     if !m.is_dir() {

@@ -18,11 +18,11 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 const W: f64 = 460.0;
-const H: f64 = 148.0;
+const H: f64 = 164.0;
 const PANE: &str = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles";
 
-/// С macOS 27.3 ссылка открывает только общую страницу и прокручивает её к нужной строке.
-/// Ссылки на соседние разделы при этом работают, так что другой ссылки на этот список нет.
+/// С macOS 27.3 Apple закрыла прямую дорогу: ссылка открывает только общую страницу, список не принимает
+/// перетаскивание, а программы больше не появляются в нём сами после отказа в доступе.
 fn link_stops_short() -> bool {
     let v = NSProcessInfo::processInfo().operatingSystemVersion();
     (v.majorVersion, v.minorVersion) >= (27, 3)
@@ -34,8 +34,9 @@ pub fn bundle() -> Option<PathBuf> {
     exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).map(PathBuf::from)
 }
 
-/// Самое большое обычное окно Системных настроек, в точках от левого верхнего угла экрана.
-fn settings_window() -> Option<CGRect> {
+/// Самое большое обычное окно Системных настроек, в точках от левого верхнего угла экрана,
+/// и открыто ли рядом с ним ещё одно: это окно выбора файла после «+».
+fn settings_window() -> Option<(CGRect, bool)> {
     let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(
         "com.apple.systempreferences",
     ));
@@ -43,6 +44,7 @@ fn settings_window() -> Option<CGRect> {
     let list =
         copy_window_info(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID)?;
     let mut best: Option<CGRect> = None;
+    let mut wide = 0;
     for w in list.iter() {
         let d: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_get_rule(*w as _) };
         let get = |k| d.find(unsafe { CFString::wrap_under_get_rule(k) });
@@ -56,11 +58,12 @@ fn settings_window() -> Option<CGRect> {
         else {
             continue;
         };
+        wide += (r.size.width > 400.0 && r.size.height > 250.0) as u32;
         if r.size.width > 300.0 && best.is_none_or(|b| r.size.height > b.size.height) {
             best = Some(r);
         }
     }
-    best
+    best.map(|b| (b, wide > 1))
 }
 
 /// Под окном настроек, а если снизу нет места, то поверх его нижнего края.
@@ -139,10 +142,15 @@ fn follow(app: &AppHandle, w: &WebviewWindow) {
     let mut at = None;
     let mut lost = Instant::now();
     let mut checked = Instant::now();
+    let mut dialog = false;
     while app.get_webview_window("helper").is_some() {
         match settings_window() {
-            Some(r) => {
+            Some((r, more)) => {
                 lost = Instant::now();
+                if more != dialog {
+                    dialog = more;
+                    let _ = w.emit("dialog", more);
+                }
                 let to = beside(r, bottom_of(w, r));
                 // Двигаем, только когда сдвинулись настройки: подсказку можно отодвинуть рукой.
                 if at != Some(to) {

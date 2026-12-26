@@ -20,28 +20,38 @@ export type Outside = ["system" | "hidden", number][];
 export const outsideName = (tag: string) => t(tag === "system" ? "map.system" : "home.unseen");
 export const outsideHint = (tag: string) => t(tag === "system" ? "map.system_hint" : "home.unseen_hint");
 
+/** Имя и состав одного цвета полоски. */
+export const partName = (key: string) =>
+  key === "other" ? t("kind.other") : key === "free" ? t("home.free") : key === "system" || key === "hidden" ? outsideName(key) : t("group." + key);
+export const partKinds = (key: string) => GROUPS.find((g) => g[0] === key)?.[1] ?? ["other"];
+export type Pick = { on: string; go: (key: string) => void };
+
 /** Раскрыта ли легенда: страница перерисовывается, а выбор человека остаётся. */
 let legendOpen = false;
 
-export function kindsBar(kinds: Share[], outside: Outside = [], free = 0, open = true): HTMLElement {
+export function kindsBar(kinds: Share[], outside: Outside = [], free = 0, open = true, pick?: Pick): HTMLElement {
   const by = new Map(kinds.map((k) => [k.kind, k.size]));
   const parts = GROUPS.map(([g, ks], i) => ({
+    key: g,
     name: t("group." + g),
     size: ks.reduce((a, k) => a + (by.get(k) ?? 0), 0),
     color: `var(--c${i + 1})`,
     detail: ks.filter((k) => by.get(k)).sort((a, b) => by.get(b)! - by.get(a)!)
       .map((k) => `${t("kind." + k)} ${size(by.get(k)!)}`).join(" · "),
   }));
-  parts.push({ name: t("kind.other"), size: by.get("other") ?? 0, color: "var(--other)", detail: "" });
-  for (const [tag, bytes] of outside) parts.push({ name: outsideName(tag), size: bytes, color: `var(--${tag})`, detail: outsideHint(tag) });
-  if (free > 0) parts.push({ name: t("home.free"), size: free, color: "var(--free)", detail: "" });
+  parts.push({ key: "other", name: t("kind.other"), size: by.get("other") ?? 0, color: "var(--other)", detail: "" });
+  for (const [tag, bytes] of outside) parts.push({ key: tag, name: outsideName(tag), size: bytes, color: `var(--${tag})`, detail: outsideHint(tag) });
+  if (free > 0) parts.push({ key: "free", name: t("home.free"), size: free, color: "var(--free)", detail: "" });
   const total = parts.reduce((a, p) => a + p.size, 0) || 1;
   const live = parts.filter((p) => p.size / total > 0.001);
   const tip = h("div", { class: "tip", hidden: true });
-  const bar = h("div", { class: "bar", "aria-hidden": "true" }, live.map((p) => {
-    const e = h("i", { style: { "flex-grow": p.size / total, background: p.color } });
+  const press = (p: (typeof parts)[number], at: string) => ({
+    type: "button", "data-part": at + p.key, "aria-expanded": String(pick?.on === p.key), "aria-label": `${p.name}, ${size(p.size)}`, onclick: () => pick?.go(p.key),
+  });
+  const bar = h("div", { class: "bar" + (pick?.on ? " some" : ""), "aria-hidden": pick ? undefined : "true" }, live.map((p) => {
+    const e = h(pick ? "button" : "i", { ...(pick ? press(p, "bar-") : {}), style: { "flex-grow": p.size / total, background: p.color } }) as HTMLElement;
     e.addEventListener("pointerenter", () => {
-      tip.replaceChildren(h("b", null, `${p.name} · ${size(p.size)}`), p.detail && h("span", null, p.detail));
+      tip.replaceChildren(h("b", null, `${p.name} · ${size(p.size)}`), p.detail && h("span", null, p.detail), pick && pick.on !== p.key ? h("span", { class: "do" }, t("bar.open")) : "");
       tip.hidden = false;
       const x = e.offsetLeft + e.offsetWidth / 2 - tip.offsetWidth / 2;
       tip.style.left = `${Math.max(0, Math.min(x, bar.offsetWidth - tip.offsetWidth))}px`;
@@ -49,8 +59,10 @@ export function kindsBar(kinds: Share[], outside: Outside = [], free = 0, open =
     return e;
   }));
   bar.addEventListener("pointerleave", () => (tip.hidden = true));
-  const list = h("ul", { class: "legend" }, live.map((p) =>
-    h("li", { title: p.detail }, h("i", { style: { background: p.color } }), h("span", null, p.name), h("b", null, size(p.size)))));
+  const list = h("ul", { class: "legend" }, live.map((p) => {
+    const kids = [h("i", { style: { background: p.color } }), h("span", null, p.name), h("b", null, size(p.size))];
+    return h("li", { title: p.detail }, pick ? h("button", press(p, "legend-"), kids) : kids);
+  }));
   return h("div", { class: "kinds" }, h("div", { class: "barwrap" }, bar, tip),
     open ? list : h("details", { class: "fold", open: legendOpen, ontoggle: (e: Event) => { legendOpen = (e.target as HTMLDetailsElement).open; } },
       h("summary", null, t("bar.legend")), list));

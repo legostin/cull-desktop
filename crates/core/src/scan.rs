@@ -47,6 +47,18 @@ fn marker(name: &str) -> u16 {
 }
 
 pub fn scan(root: &str, skip: &HashSet<String>, threads: usize, progress: &Progress) -> Tree {
+    scan_beside(root, skip, threads, progress, &|_| false)
+}
+
+/// Обход новой папки рядом с готовым деревом. `taken` — общие данные, уже посчитанные в другом месте:
+/// иначе каждый новый клон APFS прибавлял бы полный размер, хотя места почти не занимает.
+pub fn scan_beside(
+    root: &str,
+    skip: &HashSet<String>,
+    threads: usize,
+    progress: &Progress,
+    taken: &(dyn Fn(u64) -> bool + Sync),
+) -> Tree {
     let q = Queue {
         jobs: Mutex::new(vec![Job { id: 0, path: root.to_string() }]),
         ready: Condvar::new(),
@@ -56,7 +68,7 @@ pub fn scan(root: &str, skip: &HashSet<String>, threads: usize, progress: &Progr
     let links: Vec<Mutex<HashMap<u64, u32>>> = (0..SHARDS).map(|_| Default::default()).collect();
     let parts: Vec<(Vec<(u32, Node)>, Vec<u8>)> = std::thread::scope(|s| {
         let handles: Vec<_> = (0..threads.max(1))
-            .map(|_| s.spawn(|| worker(&q, &next_id, &links, skip, progress)))
+            .map(|_| s.spawn(|| worker(&q, &next_id, &links, skip, progress, taken)))
             .collect();
         handles.into_iter().map(|h| h.join().expect("поток сканера")).collect()
     });
@@ -103,6 +115,7 @@ fn worker(
     links: &[Mutex<HashMap<u64, u32>>],
     skip: &HashSet<String>,
     progress: &Progress,
+    taken: &(dyn Fn(u64) -> bool + Sync),
 ) -> (Vec<(u32, Node)>, Vec<u8>) {
     let mut out = Vec::new();
     let mut names = Vec::new();
@@ -125,6 +138,7 @@ fn worker(
             }
         };
         let mut node = Node::new(NONE, F_DIR);
+        let guest = borrowed(&job.path);
         let mut found = 0;
         let mut bytes = 0;
         let mut mix = [0u64; KINDS];
@@ -157,7 +171,9 @@ fn worker(
                 let mut size = e.alloc;
                 if e.kind == VREG {
                     node.flags |= marker(e.name);
-                    if let Some(key) = e.shared {
+                    if e.shared.is_some_and(|k| guest || taken(k)) {
+                        size = 0;
+                    } else if let Some(key) = e.shared {
                         let mut m = links[key as usize % SHARDS].lock().unwrap();
                         match m.entry(key) {
                             Occupied(_) => size = 0,
@@ -212,6 +228,11 @@ fn worker(
     }
 }
 
+/// Копии, которые Chromium снимает с самого себя при запуске: их данные принадлежат программе.
+fn borrowed(dir: &str) -> bool {
+    dir.contains(".code_sign_clone/")
+}
+
 pub fn join(dir: &str, name: &str) -> String {
     let mut s = String::with_capacity(dir.len() + name.len() + 1);
     s.push_str(dir);
@@ -225,23 +246,25 @@ pub fn join(dir: &str, name: &str) -> String {
 /// Читает один каталог без захода внутрь — для точечного обновления.
 pub fn list(path: &str, buf: &mut DirBuf) -> std::io::Result<Listing> {
     let mut l = Listing::default();
+    let guest = borrowed(path);
     sys::read_dir_bulk(path, buf, |e| {
         let dir = e.kind == VDIR;
         if dir && e.mountpoint {
             return;
         }
+        let alloc = if guest && e.shared.is_some() { 0 } else { e.alloc };
         if !dir {
             l.mtime = l.mtime.max(e.mtime);
             if e.kind == VREG {
                 l.flags |= marker(e.name);
             }
-            if e.alloc < BIG {
+            if alloc < BIG {
                 match e.shared {
-                    Some(key) => l.linked.push((key, e.alloc, kind::of(e.name))),
+                    Some(key) => l.linked.push((key, alloc, kind::of(e.name))),
                     None => {
-                        l.small += e.alloc;
+                        l.small += alloc;
                         l.small_files += 1;
-                        l.mix[kind::of(e.name) as usize] += e.alloc;
+                        l.mix[kind::of(e.name) as usize] += alloc;
                     }
                 }
                 return;
@@ -250,7 +273,7 @@ pub fn list(path: &str, buf: &mut DirBuf) -> std::io::Result<Listing> {
         l.entries.push(Entry {
             name: e.name.to_string(),
             dir,
-            size: e.alloc,
+            size: alloc,
             mtime: e.mtime,
             ino: e.ino,
             shared: e.shared,

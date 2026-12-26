@@ -1,5 +1,6 @@
 //! Компактное дерево диска. Каталоги и крупные файлы — узлы, мелкие файлы — суммой в каталоге.
 use crate::kind::{self, KINDS};
+use crate::sys;
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
 
@@ -205,26 +206,45 @@ impl Tree {
             n.name_off += nbase;
             self.nodes.push(n);
         }
-        // Файл, уже посчитанный в другом месте, при пересадке не вычитаем: погрешность
-        // исчезнет при следующем полном скане.
-        for (ino, d) in sub.links {
-            self.links.entry(ino).or_insert(d + base);
+        // Посчитанное в других местах обход сюда не включил, поэтому всё остальное теперь числится здесь.
+        for (key, d) in sub.links {
+            self.links.insert(key, d + base);
         }
         self.nodes[base as usize].parent = parent;
         self.set_name(base, name);
         base
     }
 
-    /// Засчитывает общие данные этому каталогу, если он ещё нигде не посчитан.
-    fn claim(&mut self, ino: u64, dir: u32) -> bool {
-        let taken = self
-            .links
-            .get(&ino)
-            .is_some_and(|&o| o != dir && self.nodes[o as usize].flags & F_DEAD == 0);
-        if !taken {
-            self.links.insert(ino, dir);
+    /// Живой каталог, которому засчитаны общие данные. Если их ещё никто не заявлял, а файл,
+    /// с которого сняли клон, лежит в известной папке, то он там и посчитан как обычный.
+    fn owner(&self, key: u64) -> Option<u32> {
+        if let Some(&o) = self.links.get(&key) {
+            return (!self.nodes[o as usize].has(F_DEAD)).then_some(o);
         }
-        !taken
+        if key & sys::CLONE == 0 {
+            return None;
+        }
+        let file = sys::path_of(&self.root_path, key & !sys::CLONE)?;
+        self.find(user_path(&file).rsplit_once('/')?.0).filter(|&d| self.nodes[d as usize].is_dir())
+    }
+
+    /// Общие данные уже посчитаны вне каталога `except`.
+    pub fn counted(&self, key: u64, except: Option<u32>) -> bool {
+        let Some(mut i) = self.owner(key) else { return false };
+        while i != NONE {
+            if Some(i) == except {
+                return false;
+            }
+            i = self.nodes[i as usize].parent;
+        }
+        true
+    }
+
+    /// Засчитывает общие данные этому каталогу, если он ещё нигде не посчитан.
+    fn claim(&mut self, key: u64, dir: u32) -> bool {
+        let owner = self.owner(key).unwrap_or(dir);
+        self.links.insert(key, owner);
+        owner == dir
     }
 
     /// Обновляет один каталог по свежему содержимому. `fresh` — уже просканированные новые подкаталоги.
@@ -403,7 +423,7 @@ impl Tree {
     }
 }
 
-const MAGIC: u64 = 0x5350_4346_0000_0002;
+const MAGIC: u64 = 0x5350_4346_0000_0003;
 pub const DATA_VOLUME: &str = "/System/Volumes/Data";
 
 pub fn user_path(p: &str) -> &str {
