@@ -1,12 +1,14 @@
 /** Страницы, которые открываются из «Очистки»: дубликаты и журнал. */
 import { listen } from "@tauri-apps/api/event";
+import { report } from "./cleaning";
 import { offload } from "./cloud";
+import { act, blank, by, entry, figure, guard, listing, picture, reveal, sorter, waiting } from "./kit";
 import { ago, attempt, base_name, call, confirm, h, num, path, say, size, t, toast, type Msg } from "./lib";
+import type { Outcome, Page } from "./shell";
 
 type Group = { size: number; copies: { path: string; mtime: number }[] };
 type Removed = { id: number; ts: number; how: string; path: string; size: number; back: string | null; restored: number | null };
-type Outcome = { path: string; size: number; error: Msg | null };
-type Page = { refresh: () => unknown; close?: () => void };
+type Top = (tools: Node[]) => Node;
 
 /** Идёт ли поиск: он продолжается, даже если открыть другой раздел. */
 let running: Promise<unknown> | undefined;
@@ -14,9 +16,10 @@ let running: Promise<unknown> | undefined;
 let searched = false;
 const picked = new Set<string>();
 
-export function dupesPage(main: HTMLElement, top: HTMLElement): Page {
+export function dupesPage(main: HTMLElement, top: Top): Page {
   const body = h("div", { class: "scroll" }), bar = h("footer", { class: "action" });
-  main.append(top, body, bar);
+  const order = sorter<Group>("dupes", { spare: (a, b) => b.size * (b.copies.length - 1) - a.size * (a.copies.length - 1), size: by.size, name: by.name((g) => base_name(g.copies[0].path)) }, () => draw());
+  main.append(top([order.el]), body, bar);
   let list: Group[] = [];
   const bytes = () => list.reduce((a, g) => a + g.size * g.copies.filter((c) => picked.has(c.path)).length, 0);
   const progress = h("progress", { "aria-label": t("dupes.title") });
@@ -33,25 +36,26 @@ export function dupesPage(main: HTMLElement, top: HTMLElement): Page {
   const draw = () => {
     const y = body.scrollTop;
     const spare = list.flatMap((g) => g.copies.slice(1).map((c) => c.path));
-    body.replaceChildren(h("p", { class: "muted" }, t("dupes.hint")));
     if (running) {
-      body.append(h("div", { class: "finding" }, progress, note, h("button", { onclick: () => call("dupes_stop") }, t("ui.cancel"))));
+      body.replaceChildren(h("div", { class: "sheet finding" }, note, progress, h("button", { onclick: () => call("dupes_stop") }, t("ui.cancel"))));
       bar.hidden = true;
       return;
     }
-    body.append(h("div", { class: "row head" }, h("button", { class: list.length ? "" : "primary", onclick: search }, t("dupes.find")),
-      list.length > 0 && h("button", { class: "link", onclick: () => { spare.forEach((p) => picked.add(p)); draw(); } }, t("dupes.select"))));
-    if (searched && !list.length) body.append(h("p", { class: "muted empty" }, t("dupes.empty")));
-    list.forEach((g) => body.append(h("section", { class: "same" }, h("h3", null, h("bdi", null, base_name(g.copies[0].path)), " ", h("span", { class: "muted" }, `${size(g.size)} × ${num(g.copies.length)}`)),
-      h("ul", { class: "going" }, g.copies.map((c, i) => {
-        const last = g.copies.filter((x) => !picked.has(x.path)).length === 1 && !picked.has(c.path);
-        // Последнюю оставшуюся копию отметить нельзя.
-        return h("li", null, h("label", null, h("input", { type: "checkbox", checked: picked.has(c.path), disabled: last, onchange: () => { picked.has(c.path) ? picked.delete(c.path) : picked.add(c.path); draw(); } }), path(c.path), i === 0 && h("span", { class: "tag" }, t("dupes.oldest"))),
-          h("span", { class: "row" }, h("span", { class: "muted" }, ago(c.mtime)), h("button", { class: "link", onclick: () => offload(c.path, g.size) }, t("cloud.send")), h("button", { class: "link", onclick: () => attempt(() => call("reveal", { path: c.path })) }, t("ui.reveal"))));
-      })))));
-    body.scrollTop = y;
     bar.hidden = !list.length;
-    bar.replaceChildren(h("p", null, h("b", null, size(bytes())), " ", h("span", { class: "muted" }, t("clean.selected", { n: num(picked.size) }))),
+    if (!list.length) return body.replaceChildren(blank("copies", t(searched ? "dupes.empty" : "dupes.title"), searched ? false : t("dupes.hint"), h("button", { class: "primary", onclick: search }, t("dupes.find"))));
+    body.replaceChildren(h("div", { class: "row" }, h("button", { onclick: search }, t("dupes.find")), h("button", { onclick: () => { spare.forEach((p) => picked.add(p)); draw(); } }, t("dupes.select"))),
+      ...order.sort(list).map((g) => h("section", { class: "group" }, h("header", null, h("h2", null, h("bdi", null, base_name(g.copies[0].path))), h("span", { class: "muted" }, `${size(g.size)} × ${num(g.copies.length)}`)),
+        h("div", { class: "sheet" }, listing(g.copies.map((c, i) => {
+          // Последнюю оставшуюся копию отметить нельзя.
+          const last = g.copies.filter((x) => !picked.has(x.path)).length === 1 && !picked.has(c.path);
+          return entry({
+            lead: h("input", { type: "checkbox", "aria-label": c.path, checked: picked.has(c.path), disabled: last, onchange: () => { picked.has(c.path) ? picked.delete(c.path) : picked.add(c.path); draw(); } }),
+            pic: picture(c.path, false), name: base_name(c.path), tag: i === 0 && h("span", { class: "tag" }, t("dupes.oldest")), at: c.path, meta: ago(c.mtime), size: g.size,
+            acts: [act("cloud", t("cloud.send"), () => offload(c.path, g.size)), reveal(c.path)],
+          });
+        }))))));
+    body.scrollTop = y;
+    bar.replaceChildren(h("p", null, figure(bytes()), h("span", { class: "muted" }, t("clean.selected", { n: num(picked.size) }))),
       h("button", { class: "primary", disabled: !picked.size, onclick: remove }, t("ui.trash")));
   };
   const remove = async () => {
@@ -59,9 +63,7 @@ export function dupesPage(main: HTMLElement, top: HTMLElement): Page {
     if (!(await confirm(t("clean.trash_title", { size: size(bytes()) }), [h("p", null, t("clean.trash_note", { size: size(bytes()) })), h("ul", { class: "going" }, paths.map((p) => h("li", null, path(p))))], t("ui.trash")))) return;
     const out = await attempt(() => call<Outcome[]>("dupes_trash", { paths }));
     if (!out) return;
-    const bad = out.filter((o) => o.error);
-    toast(t("clean.done_trash", { size: size(out.filter((o) => !o.error).reduce((a, o) => a + o.size, 0)) }));
-    if (bad.length) await confirm(t("clean.failed", { n: num(bad.length) }), h("ul", { class: "risky" }, bad.map((o) => h("li", null, path(o.path), ": ", say(o.error)))), "OK");
+    await report(out, "clean.done_trash");
     picked.clear();
     void refresh();
   };
@@ -82,21 +84,20 @@ export function dupesPage(main: HTMLElement, top: HTMLElement): Page {
   return { refresh: () => running || refresh(), close: () => void off.then((f) => f()) };
 }
 
-export function journalPage(main: HTMLElement, top: HTMLElement): Page {
-  const body = h("div", { class: "scroll" });
-  main.append(top, body);
-  const refresh = async () => {
+export function journalPage(main: HTMLElement, top: Top): Page {
+  const body = h("div", { class: "scroll" }, waiting());
+  const order = sorter<Removed>("journal", { date: (a, b) => b.ts - a.ts, size: by.size, name: by.name((r) => base_name(r.path)) }, () => refresh());
+  main.append(top([order.el]), body);
+  const refresh = () => guard(body, async () => {
     const list = await call<Removed[]>("journal");
     const y = body.scrollTop;
-    body.replaceChildren(list.length ? h("ul", { class: "rows" }, list.map((r) => h("li", { class: "find" },
-      h("div", null, h("b", null, h("bdi", null, base_name(r.path))), " ", path(r.path)),
-      h("div", { class: "n" }, h("b", null, size(r.size)), h("p", { class: "muted small" }, t("journal.how." + r.how))),
-      h("div", { class: "row end" }, h("span", { class: "muted" }, ago(r.ts)),
-        r.restored ? h("span", { class: "tag" }, t("journal.restored")) : !r.back ? h("span", { class: "tag" }, t("journal.forever"))
-          : h("button", { onclick: async () => { if (await attempt(async () => { await call("restore", { id: r.id }); return true; })) toast(t("journal.done")); void refresh(); } }, t("journal.restore"))))))
-      : h("p", { class: "muted empty" }, t("journal.empty")));
+    body.replaceChildren(list.length ? h("div", { class: "sheet" }, listing(order.sort(list).map((r) => entry({
+      pic: picture(r.path, !/\.\w{2,4}$/.test(r.path)), name: base_name(r.path), at: r.path, tag: h("span", { class: "tag" }, t("journal.how." + r.how)), meta: ago(r.ts), size: r.size,
+      acts: [r.restored ? h("span", { class: "muted small" }, t("journal.restored")) : !r.back ? h("span", { class: "muted small" }, t("journal.forever"))
+        : h("button", { onclick: async () => { if (await attempt(async () => { await call("restore", { id: r.id }); return true; })) toast(t("journal.done")); void refresh(); } }, t("journal.restore"))],
+    })))) : blank("clock", t("journal.empty")));
     body.scrollTop = y;
-  };
+  });
   void refresh();
   return { refresh };
 }

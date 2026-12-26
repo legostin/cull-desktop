@@ -1,10 +1,12 @@
 import { offload } from "./cloud";
+import { show } from "./shell";
 import { attempt, base_name, call, confirm, h, path, short, size, t, toast } from "./lib";
+import { act, by, figure, reveal, sorter } from "./kit";
 import { kindsBar, outsideHint, outsideName, type Outside, type Share } from "./charts";
 
 type Rect = { name: string; tag: "system" | "hidden" | null; up: number; depth: number; x: number; y: number; w: number; h: number; size: number; dir: boolean; junk: number };
 type MapData = { path: string; size: number; rects: Rect[]; outside: Outside };
-type Child = { name: string; size: number; files: number; mtime: number; dir: boolean; denied: boolean };
+type Child = { name: string; size: number; files: number; mtime: number; dir: boolean; denied: boolean; tag?: string };
 
 let current = "";
 export const goTo = (p: string) => (current = p);
@@ -18,12 +20,14 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
   const canvas = h("canvas", { tabindex: 0, "aria-label": t("nav.map") });
   const crumbs = h("nav", { class: "crumbs" });
   const side = h("aside", { class: "side" });
+  const order = sorter<Child>("map", { size: by.size, date: by.date, name: by.name((c) => c.name) }, () => panel(picked || current));
   const stage = h("div", { class: "stage" }, canvas);
   const tip = h("div", { class: "tip maptip", hidden: true });
   stage.append(tip);
   root.replaceChildren(
-    h("header", { class: "top", "data-tauri-drag-region": true }, crumbs,
-      h("div", { class: "key" }, h("i", { class: "k2" }), t("map.safe"), h("i", { class: "k1" }), t("map.review"))),
+    h("header", { class: "top", "data-tauri-drag-region": true }, h("div", null, h("h1", { "data-tauri-drag-region": true }, t("nav.map")), h("p", { class: "muted" }, t("hint.map"))),
+      h("div", { class: "key" }, h("i", { class: "k2" }), t("map.safe"), h("i", { class: "k1" }), t("map.review"), h("i", { class: "k0" }), t("map.rest"))),
+    h("div", { class: "under-top" }, crumbs),
     h("div", { class: "mapwrap" }, stage, side));
 
   const full = (i: number): string => {
@@ -48,7 +52,7 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
       g.fillStyle = q.tag ? css(`--${q.tag}`) : q.junk === 2 ? safe : q.junk === 1 ? review : shades[Math.min(q.depth, 3)];
       const [x, y, w, hh] = [q.x + 0.5, q.y + 0.5, q.w - 1, q.h - 1];
       g.beginPath();
-      g.roundRect(x, y, w, hh, Math.min(4, w / 4, hh / 4));
+      g.roundRect(x, y, w, hh, Math.min(q.depth ? 6 : 10, w / 4, hh / 4));
       g.fill();
       if (i === hover || (picked && full(i) === picked)) {
         g.strokeStyle = line;
@@ -92,11 +96,12 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
     canvas.style.height = hh + "px";
     paint();
     const parts = d.path.split("/").filter(Boolean);
-    crumbs.replaceChildren(
+    const up = act("up", t("map.up"), () => enter(current.slice(0, current.lastIndexOf("/")) || "/"));
+    up.disabled = d.path === "/";
+    crumbs.replaceChildren(up,
       h("button", { class: "link", onclick: () => enter("/") }, t("map.disk")),
       ...parts.flatMap((p, i) => [h("span", { "aria-hidden": "true" }, "›"),
-        h("button", { class: "link", onclick: () => enter("/" + parts.slice(0, i + 1).join("/")) }, p)]),
-      h("b", null, size(d.size)));
+        h("button", { class: "link", onclick: () => enter("/" + parts.slice(0, i + 1).join("/")) }, p)]));
     await panel(picked || d.path);
   }
 
@@ -107,9 +112,9 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
     const list = tag === "hidden" ? await call<string[]>("denied").catch(() => []) : [];
     if (mine !== turn) return;
     side.replaceChildren(
-      h("h2", null, outsideName(tag)), h("p", { class: "muted" }, size(bytes)), h("p", null, outsideHint(tag)),
-      tag === "hidden" && !access() ? h("button", { class: "primary", onclick: () => call("open_access_settings") }, t("access.open")) : "",
-      list.length ? h("h2", null, t("map.denied_list")) : "",
+      h("h2", null, outsideName(tag)), figure(bytes), h("p", { class: "muted" }, outsideHint(tag)),
+      tag === "hidden" && !access() ? h("button", { class: "primary", onclick: () => show("access") }, t("access.open")) : "",
+      list.length ? h("h3", null, t("map.denied_list")) : "",
       h("ul", { class: "denied" }, list.map((p) => h("li", null, path(p)))));
   }
 
@@ -127,21 +132,18 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
     const top = d.children[0]?.size || 1;
     side.replaceChildren(
       h("h2", null, h("bdi", null, p === "/" ? t("map.disk") : base_name(p))),
-      h("p", { class: "muted" }, size(bytes)),
+      figure(bytes),
       p.endsWith(".code_sign_clone") ? h("p", null, t("what.sign_clone")) : "",
       h("div", { class: "row" },
-        p !== current && d.children.length > 0 && h("button", { onclick: () => enter(p) }, t("map.open")),
-        h("button", { onclick: () => attempt(() => call("reveal", { path: p })) }, t("ui.reveal")),
-        p !== current && h("button", { onclick: () => offload(p, bytes) }, t("cloud.send")),
-        p !== current && h("button", { onclick: () => trash(p, bytes) }, t("ui.trash"))),
+        p !== current && d.children.length > 0 && h("button", { class: "primary", onclick: () => enter(p) }, t("map.open")),
+        p !== current && h("button", { onclick: () => trash(p, bytes) }, t("ui.trash")),
+        p !== current && act("cloud", t("cloud.send"), () => offload(p, bytes)), p !== current ? reveal(p) : h("button", { onclick: () => attempt(() => call("reveal", { path: p })) }, t("ui.reveal"))),
       d.children.length > 0 && kindsBar(d.kinds, p === data?.path ? data.outside : []) || "",
-      h("ol", { class: "list" }, (p === data?.path ? data.outside : []).map(([tag, bytes]) =>
-        h("li", null, h("button", { onclick: () => select("#" + tag) }, h("span", null, outsideName(tag)), h("span", { class: "n" }, size(bytes)),
-          h("i", { class: "meter", style: { width: Math.min(100, (bytes / top) * 100) + "%", background: `var(--${tag})` } })))),
-        d.children.slice(0, 60).map((c) =>
-        h("li", null, h("button", { onclick: () => (c.dir ? enter : select)((p === "/" ? "" : p) + "/" + c.name) },
+      d.children.length > 1 ? h("div", { class: "row between" }, h("h3", null, t("map.inside")), order.el) : "",
+      h("ol", { class: "list" }, order.sort([...d.children, ...(p === data?.path ? data.outside : []).map(([tag, bytes]) => ({ name: outsideName(tag), size: bytes, files: 0, mtime: 0, dir: false, denied: false, tag }))]).slice(0, 60).map((c) =>
+        h("li", null, h("button", { onclick: () => (c.tag ? select("#" + c.tag) : (c.dir ? enter : select)((p === "/" ? "" : p) + "/" + c.name)) },
           h("bdi", null, c.name), h("span", { class: "n" }, c.denied && !c.size ? t("map.denied") : size(c.size)),
-          h("i", { class: "meter", style: { width: (c.size / top) * 100 + "%" } }))))));
+          h("i", { class: "meter", style: { width: Math.min(100, (c.size / top) * 100) + "%", ...(c.tag ? { background: `var(--${c.tag})` } : {}) } }))))));
   }
 
   const select = (p: string) => { picked = p; paint(); void panel(p); };

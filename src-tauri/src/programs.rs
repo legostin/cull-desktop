@@ -1,7 +1,8 @@
 //! Установленные и запущенные программы.
 use crate::state::App;
-use objc2_app_kit::NSWorkspace;
-use objc2_foundation::{NSDictionary, NSString};
+use objc2::AnyThread;
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSWorkspace};
+use objc2_foundation::{NSDataBase64EncodingOptions, NSDictionary, NSPoint, NSRect, NSSize, NSString};
 use safer_core::apps::{self, Piece};
 use safer_core::clean::{self, Outcome};
 use safer_core::junk::{Item, Kind};
@@ -16,6 +17,27 @@ pub fn running() -> HashMap<String, String> {
         .iter()
         .filter_map(|a| Some((a.bundleIdentifier()?.to_string(), a.localizedName()?.to_string())))
         .collect()
+}
+
+/// Значок, который показывает Finder, картинкой для страницы. `key` это путь к программе, `folder` или `.расширение`.
+pub fn icon(key: &str) -> Option<String> {
+    objc2::rc::autoreleasepool(|_| {
+        let all = NSWorkspace::sharedWorkspace();
+        let image = match key.strip_prefix('.') {
+            _ if key.starts_with('/') => all.iconForFile(&NSString::from_str(key)),
+            #[allow(deprecated)]
+            Some(ext) => all.iconForFileType(&NSString::from_str(ext)),
+            #[allow(deprecated)]
+            None => all.iconForFileType(&NSString::from_str("'fldr'")),
+        };
+        let mut rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(64.0, 64.0));
+        // SAFETY: прямоугольник живёт до конца вызова, остальные параметры не заданы.
+        let picture = unsafe { image.CGImageForProposedRect_context_hints(&mut rect, None, None) }?;
+        let rep = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &picture);
+        // SAFETY: словарь свойств пустой, поэтому типы значений в нём не важны.
+        let png = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
+        Some(format!("data:image/png;base64,{}", png.base64EncodedStringWithOptions(NSDataBase64EncodingOptions(0))))
+    })
 }
 
 /// Кеши и журналы открытых программ не трогаем: сначала программу надо закрыть.

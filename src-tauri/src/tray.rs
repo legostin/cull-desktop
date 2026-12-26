@@ -16,6 +16,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(true)
         .on_menu_event(|app, e| match e.id().as_ref() {
             "quit" => {
+                crate::helper::stay_closed();
                 let _ = app.state::<Shared>().engine.save_if_older(3600);
                 app.exit(0);
             }

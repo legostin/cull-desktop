@@ -1,4 +1,6 @@
-//! Подсказка рядом с Системными настройками: иконку приложения можно перетащить прямо в список доступа.
+//! Подсказка рядом с Системными настройками: ведёт по шагам и замечает, когда доступ выдан.
+//! До macOS 27.3 вместо шагов достаточно перетащить иконку приложения в список.
+use crate::access;
 use crate::state::Shared;
 use core_foundation::base::{CFType, TCFType};
 use core_foundation::dictionary::CFDictionary;
@@ -11,19 +13,22 @@ use core_graphics::window::{
 };
 use objc2_app_kit::{NSRunningApplication, NSWindow, NSWindowButton};
 use objc2_foundation::{NSProcessInfo, NSString};
-use safer_core::sys;
 use std::path::PathBuf;
+use std::process::Child;
+use std::sync::Mutex;
 use std::sync::atomic::Ordering::*;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 const W: f64 = 460.0;
-const H: f64 = 164.0;
+const H: f64 = 204.0;
+/// Сторож, который откроет программу снова, если её закроет macOS.
+static WATCH: Mutex<Option<Child>> = Mutex::new(None);
 const PANE: &str = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles";
 
 /// С macOS 27.3 Apple закрыла прямую дорогу: ссылка открывает только общую страницу, список не принимает
 /// перетаскивание, а программы больше не появляются в нём сами после отказа в доступе.
-fn link_stops_short() -> bool {
+pub fn link_stops_short() -> bool {
     let v = NSProcessInfo::processInfo().operatingSystemVersion();
     (v.majorVersion, v.minorVersion) >= (27, 3)
 }
@@ -49,7 +54,8 @@ fn settings_window() -> Option<(CGRect, bool)> {
         let d: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_get_rule(*w as _) };
         let get = |k| d.find(unsafe { CFString::wrap_under_get_rule(k) });
         let int = |k| get(k).and_then(|v| v.downcast::<CFNumber>()).and_then(|n| n.to_i64());
-        if int(unsafe { kCGWindowOwnerPID }) != Some(pid) || int(unsafe { kCGWindowLayer }) != Some(0) {
+        // Слой 8: окно выбора программы, когда настройки впереди.
+        if int(unsafe { kCGWindowOwnerPID }) != Some(pid) || !int(unsafe { kCGWindowLayer }).is_some_and(|l| (0..=8).contains(&l)) {
             continue;
         }
         let Some(r) = get(unsafe { kCGWindowBounds })
@@ -94,6 +100,8 @@ pub fn open(app: &AppHandle) {
     if bundle().is_none() {
         return;
     }
+    stay_closed();
+    *WATCH.lock().unwrap() = access::watch_exit();
     let a = app.clone();
     let _ = app.run_on_main_thread(move || {
         if a.get_webview_window("helper").is_some() {
@@ -124,6 +132,14 @@ pub fn open(app: &AppHandle) {
     });
 }
 
+/// Человек закрывает программу сам, открывать её снова не нужно.
+pub fn stay_closed() {
+    if let Some(mut c) = WATCH.lock().unwrap().take() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+
 /// Кнопки закрытия, сворачивания и увеличения подсказке не нужны: у неё свой крестик.
 fn hide_buttons(w: &WebviewWindow) {
     let Ok(p) = w.ns_window() else { return };
@@ -143,13 +159,19 @@ fn follow(app: &AppHandle, w: &WebviewWindow) {
     let mut lost = Instant::now();
     let mut checked = Instant::now();
     let mut dialog = false;
+    let mut told = false;
+    let mut told_at = Instant::now();
     while app.get_webview_window("helper").is_some() {
         match settings_window() {
             Some((r, more)) => {
                 lost = Instant::now();
-                if more != dialog {
+                // Повторяем раз в секунду: подсказка могла ещё не загрузиться, а лишние сообщения она пропускает.
+                if more != dialog || told_at.elapsed() > Duration::from_secs(1) {
+                    told_at = Instant::now();
                     dialog = more;
                     let _ = w.emit("dialog", more);
+                    #[cfg(debug_assertions)]
+                    let _ = w.eval("setTimeout(()=>window.__TAURI_INTERNALS__.invoke('ui_log',{text:document.body.innerText}),300)");
                 }
                 let to = beside(r, bottom_of(w, r));
                 // Двигаем, только когда сдвинулись настройки: подсказку можно отодвинуть рукой.
@@ -165,12 +187,22 @@ fn follow(app: &AppHandle, w: &WebviewWindow) {
             None if lost.elapsed() > Duration::from_secs(if at.is_some() { 2 } else { 15 }) => break,
             None => {}
         }
-        if checked.elapsed() > Duration::from_secs(1) {
+        if checked.elapsed() > Duration::from_secs(2) {
             checked = Instant::now();
-            if s.full_access.load(Acquire) || sys::has_full_disk_access(&s.home) {
-                let _ = w.emit("granted", ());
-                std::thread::sleep(Duration::from_secs(3));
+            if s.full_access.load(Acquire) || access::full(&s.home) {
+                let _ = w.emit("granted", true);
+                // macOS ещё может предложить закрыть программу, поэтому сторож ждёт немного дольше подсказки.
+                std::thread::spawn(|| {
+                    std::thread::sleep(Duration::from_secs(120));
+                    stay_closed();
+                });
+                std::thread::sleep(Duration::from_secs(4));
                 break;
+            }
+            // Доступ выдан, но работающая программа увидит его только после перезапуска.
+            if !told && access::granted_to_new() {
+                told = true;
+                let _ = w.emit("granted", false);
             }
         }
         if start.elapsed() > Duration::from_secs(900) {

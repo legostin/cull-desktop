@@ -1,5 +1,5 @@
 //! Состояние приложения и фоновая работа.
-use crate::{i18n, notify, programs, tidy, tray, update};
+use crate::{access, i18n, notify, programs, tidy, tray, update};
 use safer_core::grow::Rule;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -40,7 +40,7 @@ pub struct App {
     /// Версия дерева, последние находки и время, когда они сделаны.
     pub junk: Mutex<(u64, Vec<Item>, i64)>,
     /// Размеры за последний час. Держим в памяти, чтобы не писать на диск каждые десять минут.
-    recent: Mutex<VecDeque<(i64, Dirs)>>,
+    pub recent: Mutex<VecDeque<(i64, Dirs)>>,
     pub full_access: AtomicBool,
     pub cleaning: AtomicBool,
     pub reclaim: AtomicU64,
@@ -75,9 +75,11 @@ impl App {
         // Корень можно сузить переменной: так приложение проверяется на тестовой папке.
         let root = std::env::var("SPACE_SAFER_ROOT")
             .unwrap_or_else(|_| safer_core::tree::DATA_VOLUME.to_string());
-        let full = sys::has_full_disk_access(&home);
+        let full = access::full(&home);
         let history = History::open(&data.join("history.db"))?;
-        let engine = Engine::new(&root, skip(&home, full), data.join("tree.bin"));
+        let open = history.get("open_folders").ok().flatten().and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok());
+        let engine =
+            Engine::new(&root, access::skip(&home, full, &open.unwrap_or_default()), data.join("tree.bin"));
         Ok(App {
             home,
             engine,
@@ -337,10 +339,6 @@ impl App {
     }
 }
 
-fn skip(home: &str, full: bool) -> HashSet<String> {
-    if full { HashSet::new() } else { sys::protected_dirs(home).into_iter().collect() }
-}
-
 /// Сумма отмеченного без двойного счёта вложенных папок.
 fn total(v: &[Item]) -> u64 {
     let safe: Vec<&Item> = v.iter().filter(|i| i.picked && i.level == Level::Safe).collect();
@@ -446,15 +444,9 @@ pub fn run(app: AppHandle, s: Shared) {
         }
         if !s.full_access.load(Acquire) && checked.elapsed() > Duration::from_secs(5) && (window.is_some() || helper) {
             checked = Instant::now();
-            if sys::has_full_disk_access(&s.home) {
+            if access::full(&s.home) {
                 s.full_access.store(true, Release);
-                s.engine.set_skip(HashSet::new());
-                let h = s.history.lock().unwrap();
-                let _ = h.forget_dirs();
-                let _ = h.set("full_access", "1");
-                drop(h);
-                s.recent.lock().unwrap().clear();
-                rescan(&app, &s);
+                access::widen(&app, &s);
             }
         }
         if s.engine.ready() && now() - s.sampled.load(Acquire) >= sample_every() {

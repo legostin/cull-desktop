@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod access;
 mod commands;
 mod google;
 mod helper;
@@ -17,6 +18,8 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use state::{App, Shared};
 use std::sync::Arc;
+use tauri_plugin_autostart::ManagerExt;
+use tauri::window::{Effect, EffectState, EffectsBuilder};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 /// Окно создаётся по требованию и уничтожается при закрытии: в фоне остаётся только значок.
@@ -36,6 +39,9 @@ pub fn open_window(app: &AppHandle, page: &str) {
             .min_inner_size(820.0, 560.0)
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
+            // Под боковой панелью просвечивает рабочий стол, как в программах самой macOS.
+            .transparent(true)
+            .effects(EffectsBuilder::new().effect(Effect::Sidebar).state(EffectState::FollowsWindowActiveState).build())
             .build();
         match made {
             Ok(w) => {
@@ -62,6 +68,9 @@ fn drive(app: &AppHandle) {
 }
 
 fn main() {
+    if access::service() {
+        return;
+    }
     safer_core::sys::never_download_cloud_files();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| open_window(app, "home")))
@@ -85,6 +94,7 @@ fn main() {
             commands::clean,
             commands::trash_path,
             commands::reveal,
+            commands::icon,
             commands::agents,
             commands::apps,
             commands::app_pieces,
@@ -119,6 +129,11 @@ fn main() {
             commands::open_access_settings,
             commands::drag_app,
             commands::close_helper,
+            commands::access,
+            commands::allow_folder,
+            commands::folders_settings,
+            commands::install_app,
+            commands::restart_app,
             commands::set_rule,
             commands::set_folder_rule,
             commands::set_quiet,
@@ -134,6 +149,7 @@ fn main() {
             };
             let s: Shared = Arc::new(App::new(data)?);
             i18n::choose(&s.setting("lang", "auto"));
+            commands::theme(app.handle(), &s.setting("theme", "auto"));
             app.manage(s.clone());
             let h = app.handle().clone();
             tray::create(&h)?;
@@ -145,7 +161,17 @@ fn main() {
             if std::env::args().any(|a| a == "--hidden") {
                 h.set_activation_policy(tauri::ActivationPolicy::Accessory)?;
             } else {
-                open_window(&h, "home");
+                let args: Vec<String> = std::env::args().collect();
+                let page = args.iter().position(|a| a == "--page").and_then(|i| args.get(i + 1));
+                open_window(&h, page.map_or("home", |p| p));
+            }
+            // Автозапуск помнит прежнее место программы: после переноса записываем новое.
+            if s.setting("moved", "0") == "1" {
+                let _ = s.history.lock().unwrap().set("moved", "0");
+                let a = h.autolaunch();
+                if a.is_enabled().unwrap_or(false) {
+                    let _ = a.enable();
+                }
             }
             #[cfg(debug_assertions)]
             drive(&h);

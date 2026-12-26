@@ -1,4 +1,4 @@
-import { ago, date, h, num, s, size, t } from "./lib";
+import { date, h, num, s, size, t } from "./lib";
 
 export type Point = { ts: number; value: number };
 export type Share = { kind: string; size: number };
@@ -81,7 +81,7 @@ function ticks(lo: number, hi: number, n: number): number[] {
 export function lineChart(pts: Point[], label: string, height = 190): HTMLElement {
   const box = h("div", { class: "chart", role: "img", "aria-label": label });
   if (pts.length < 2) {
-    box.append(h("p", { class: "muted empty" }, t("chart.empty")));
+    box.append(h("p", { class: "muted calm" }, t("chart.empty")));
     return box;
   }
   const tip = h("div", { class: "tip", hidden: true });
@@ -156,4 +156,3 @@ export function spark(pts: Point[]): SVGElement {
   return s("svg", { class: "spark", viewBox: `0 0 ${w} ${H}`, "aria-hidden": "true" }, pts.length > 1 && s("path", { class: "line", d }));
 }
 
-export { ago };

@@ -1,6 +1,6 @@
 //! Что умеет окно. Тяжёлое уходит в отдельные потоки, чтобы интерфейс не ждал.
 use crate::state::{self, FolderRule, Quiet, Shared};
-use crate::{google, helper, i18n, notify, offload, programs, tidy, tray, update};
+use crate::{access, google, helper, i18n, notify, offload, programs, tidy, tray, update};
 use safer_core::auto::Auto;
 use safer_core::clean::{self, Outcome};
 use safer_core::dupes::{self as same, Group};
@@ -631,6 +631,7 @@ pub async fn alerts(s: State<'_, Shared>) -> Result<Vec<(i64, serde_json::Value)
 #[derive(Serialize)]
 pub struct Settings {
     lang: String,
+    theme: String,
     lang_now: &'static str,
     notify: bool,
     tray_title: bool,
@@ -645,6 +646,7 @@ pub struct Settings {
 pub fn settings(app: AppHandle, s: State<'_, Shared>) -> Settings {
     Settings {
         lang: s.setting("lang", "auto"),
+        theme: s.setting("theme", "auto"),
         lang_now: i18n::current(),
         notify: s.setting("notify", "1") == "1",
         tray_title: s.setting("tray_title", "1") == "1",
@@ -656,6 +658,21 @@ pub fn settings(app: AppHandle, s: State<'_, Shared>) -> Settings {
     }
 }
 
+/// Тема всей программы, вместе с меню и рамкой окна. По умолчанию как в системе.
+pub fn theme(app: &AppHandle, name: &str) {
+    app.set_theme(match name {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    });
+}
+
+/// Системный значок программы, папки или вида файла.
+#[tauri::command(async)]
+pub fn icon(key: String) -> Option<String> {
+    programs::icon(&key)
+}
+
 #[tauri::command]
 pub fn set_setting(app: AppHandle, s: State<'_, Shared>, key: String, value: String) -> Result<Settings, Msg> {
     match key.as_str() {
@@ -663,10 +680,13 @@ pub fn set_setting(app: AppHandle, s: State<'_, Shared>, key: String, value: Str
             let a = app.autolaunch();
             if value == "1" { a.enable() } else { a.disable() }.map_err(Msg::os)?;
         }
-        "lang" | "notify" | "tray_title" | "update" => {
+        "lang" | "theme" | "notify" | "tray_title" | "update" => {
             s.history.lock().unwrap().set(&key, &value).map_err(Msg::os)?;
             if key == "lang" {
                 i18n::choose(&value);
+            }
+            if key == "theme" {
+                theme(&app, &value);
             }
             if key == "notify" && value == "1" {
                 notify::ask_permission();
@@ -721,6 +741,36 @@ pub fn set_quiet(s: State<'_, Shared>, path: String, days: Option<i64>) -> Resul
 #[tauri::command]
 pub fn open_access_settings(app: AppHandle) {
     helper::open(&app);
+}
+
+#[tauri::command]
+pub async fn access(s: State<'_, Shared>) -> Result<access::Access, Msg> {
+    let s = s.inner().clone();
+    heavy(move || access::state(&s)).await
+}
+
+/// false: macOS не дала прочитать папку.
+#[tauri::command]
+pub async fn allow_folder(app: AppHandle, s: State<'_, Shared>, key: String) -> Result<bool, Msg> {
+    let s = s.inner().clone();
+    heavy(move || access::allow(&app, &s, &key)).await?
+}
+
+#[tauri::command]
+pub fn folders_settings() {
+    let page = "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders";
+    let _ = std::process::Command::new("/usr/bin/open").arg(page).status();
+}
+
+#[tauri::command]
+pub async fn install_app(app: AppHandle, s: State<'_, Shared>) -> Result<(), Msg> {
+    let s = s.inner().clone();
+    heavy(move || access::install(&app, &s)).await?
+}
+
+#[tauri::command]
+pub fn restart_app(app: AppHandle, s: State<'_, Shared>) -> Result<(), Msg> {
+    access::restart(&app, &s)
 }
 
 #[tauri::command]
