@@ -50,7 +50,9 @@ async function relabel(lang: string) {
 }
 
 function footer(files?: number) {
-  bin.replaceChildren(glyph("trash"), h("span", null, t("junk.trash")), h("b", { class: "n" }, now.st.trash === null ? t("map.denied") : size(now.st.trash)));
+  bin.replaceChildren(glyph("trash"), h("span", null, t("junk.trash")), 
+    // Слова «Нет доступа» на многих языках длиннее места в строке, поэтому здесь замок с подсказкой.
+    h("b", { class: "n" }, now.st.trash === null ? h("span", { role: "img", title: t("map.denied"), "aria-label": t("map.denied") }, glyph("lock")) : size(now.st.trash)));
   foot.replaceChildren(...(now.st.scanning || files !== undefined ? [t("scan.now", { n: num(files ?? 0) })] : [t("scan.files", { n: num(now.st.files) })]));
 }
 async function update() {

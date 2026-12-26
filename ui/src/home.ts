@@ -34,7 +34,7 @@ export function changesPage(): Page {
   }, () => refresh());
   main.append(header(t("nav.changes"), t("hint.changes"), [order.el, seg([1, 7, 30], span, period, (d) => { span = d; void refresh(); })]), body);
   const load = async () => {
-    const c = await call<Changes>("changes", { days: span });
+    const [c, pts] = await Promise.all([call<Changes>("changes", { days: span }), call<Point[]>("history", { key: "disk", days: span })]);
     const y = body.scrollTop;
     if (!c.since) return body.replaceChildren(blank("changes", t("nav.changes"), t("changes.early")));
     const rows = (v: Growth[]) => {
@@ -43,8 +43,8 @@ export function changesPage(): Page {
     };
     const d = c.before === null ? 0 : c.now - c.before;
     body.replaceChildren(
-      h("div", { class: "hero" }, h("div", null, c.before === null ? figure(c.now) : figure(Math.abs(d), d > 0 ? "+" : d < 0 ? "−" : ""),
-        h("p", { class: "muted" }, c.before !== null && t("changes.used", { before: size(c.before), now: size(c.now) }) + " · ", moment(c.since)))),
+      h("div", { class: "sheet pad delta" }, h("div", null, c.before === null ? figure(c.now) : figure(Math.abs(d), d > 0 ? "+" : d < 0 ? "−" : ""),
+        c.before !== null && h("p", null, t("changes.used", { before: size(c.before), now: size(c.now) })), h("p", { class: "muted" }, moment(c.since))), lineChart(pts, t("home.history"), 170)),
       group(t("home.grown"), false, [rows(c.grown)]), group(t("changes.shrunk"), false, [rows(c.shrunk)]));
     body.scrollTop = y;
   };
@@ -84,12 +84,14 @@ export function homePage(): Page {
     const st = now.st, d = st.disk;
     const held = (document.activeElement as HTMLElement | null)?.dataset?.part;
     hero.replaceChildren(
-      h("div", { class: "sheet pad hero" },
-        h("div", null, figure(d.free), h("p", null, t("home.free_of", { total: size(d.total) })), h("p", { class: "muted" }, forecast())),
-        h("div", { class: "reclaim" }, figure(st.reclaim), h("p", { class: "muted" }, t("home.reclaim")),
-          h("div", { class: "row" }, h("button", { onclick: () => show("clean") }, t("home.review")),
-            h("button", { class: "primary", disabled: !st.reclaim, onclick: async () => clean((await call<Item[]>("junk")).filter((i) => i.picked && i.level === "safe" && !i.busy)) }, t("home.clean_now")))),
-        kindsBar(kinds, st.outside, d.free, false, { on: part, go: pick })),
+      h("div", { class: "lead2" },
+        h("div", { class: "sheet pad hero" },
+          h("div", { class: "facts" }, figure(d.free), h("div", null, h("p", { class: "of" }, t("home.free_of", { total: size(d.total) })), h("p", { class: "muted" }, forecast()))),
+          kindsBar(kinds, st.outside, d.free, false, { on: part, go: pick })),
+        h("div", { class: "sheet pad reclaim" }, badge("clean", "var(--c1)"),
+          h("div", null, figure(st.reclaim), h("p", { class: "muted" }, t("home.reclaim"))),
+          h("div", { class: "row" }, h("button", { class: "primary", disabled: !st.reclaim, onclick: async () => clean((await call<Item[]>("junk")).filter((i) => i.picked && i.level === "safe" && !i.busy)) }, t("home.clean_now")),
+            h("button", { onclick: () => show("clean") }, t("home.review"))))),
       notice);
     if (held) hero.querySelector<HTMLElement>(`[data-part="${held}"]`)?.focus();
   };
@@ -117,7 +119,7 @@ export function homePage(): Page {
       acts: [reveal(i.path), h("button", { onclick: () => offload(i.path, i.size) }, t("cloud.send"))],
     }) });
     list.sort(by.size as (a: { size: number }, b: { size: number }) => number);
-    finds.replaceChildren(list.length ? group(t("home.findings"), t("home.findings_hint"), [listing(list.slice(0, 6).map((f) => f.row(list[0].size)))]) : "");
+    finds.replaceChildren(list.length ? group(t("home.findings"), t("home.findings_hint"), [listing(list.slice(0, 4).map((f) => f.row(list[0].size)))], h("button", { class: "link", onclick: () => show("clean") }, t("nav.clean"))) : "");
   };
   const drawChart = async () => {
     const pts = await call<Point[]>("history", { key: "disk", days });
