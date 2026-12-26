@@ -1,7 +1,9 @@
 //! Удаление. Каждый путь проверяется заново прямо перед действием.
 use crate::git;
+use crate::guard::{Guard, How, Refusal};
 use crate::msg::Msg;
 use crate::junk::{Item, Kind, Level};
+use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path};
 
@@ -10,6 +12,8 @@ pub struct Outcome {
     pub path: String,
     pub size: u64,
     pub error: Option<Msg>,
+    /// Причины, с которыми человек вправе не согласиться и всё равно отправить в Корзину.
+    pub soft: Vec<Msg>,
     /// Где лежит в Корзине и номер файла, чтобы вернуть именно его.
     #[serde(skip)]
     pub back: Option<(String, u64)>,
@@ -21,6 +25,29 @@ const KEEP: &[&str] = &[
     "Public", ".Trash", ".ssh", ".gnupg", ".config", ".local", ".cargo", ".rustup", ".cache",
     ".aws", ".kube", ".claude", ".codex",
 ];
+
+impl Outcome {
+    pub fn new(path: &str, size: u64, done: Result<Option<(String, u64)>, Refusal>) -> Outcome {
+        let (back, no) = match done {
+            Ok(b) => (b, None),
+            Err(e) => (None, Some(e)),
+        };
+        let (error, soft) = no.map(|r| (r.main, r.soft)).unzip();
+        Outcome { path: path.into(), size, error, soft: soft.unwrap_or_default(), back }
+    }
+}
+
+/// Насколько придирчиво смотреть на находку: кеши создаются заново, а с остальным осторожнее.
+fn how(k: Kind) -> How {
+    let no = How::default();
+    match k {
+        Kind::AppCache | Kind::DevCache | Kind::Logs => no,
+        Kind::Xcode | Kind::Worktree | Kind::Backup | Kind::AgentHistory => How { recent: true, ..no },
+        Kind::Artifact => How { recent: true, near: true, repos: true, ..no },
+        Kind::Download | Kind::BigFile => How::ALL,
+        Kind::Trash => no,
+    }
+}
 
 /// Можно ли вообще трогать этот путь.
 pub fn check_path(path: &str, home: &str) -> Result<(), Msg> {
@@ -78,6 +105,11 @@ pub fn check_item(i: &Item, home: &str) -> Result<(), Msg> {
                 return Err("wt.locked".into());
             }
             if i.level == Level::Safe && !w.clean() {
+                return Err("err.changed".into());
+            }
+            // Человек соглашался потерять то, что видел в списке. Новое в этот список не входило.
+            let risks = ["wt.dirty", "wt.ignored", "wt.ignored_more", "wt.detached", "wt.unpushed", "wt.stash", "wt.error"];
+            if !i.why.is_empty() && w.describe().iter().any(|m| risks.contains(&m.code) && !i.why.contains(m)) {
                 return Err("err.changed".into());
             }
             // Обещали убрать только законченное, поэтому и это проверяем заново.
@@ -185,39 +217,39 @@ fn make_writable(dir: &Path) {
     }
 }
 
-pub fn clean(items: &[Item], home: &str, forever: bool, mut step: impl FnMut(usize, &Outcome)) -> Vec<Outcome> {
+/// `sure`: причины, которые человек прочитал и принял, по путям. Стирая навсегда, их не учитываем.
+pub fn clean(items: &[Item], guard: &Guard, forever: bool, sure: &HashMap<String, Vec<String>>, mut step: impl FnMut(usize, &Outcome)) -> Vec<Outcome> {
     let mut out: Vec<Outcome> = Vec::with_capacity(items.len());
     for (n, i) in items.iter().enumerate() {
         let inside = |o: &&Outcome| {
             o.error.is_none() && Path::new(&i.path).starts_with(&o.path)
         };
-        let mut back = None;
-        let error = if out.iter().find(inside).is_some() {
+        let done = if out.iter().find(inside).is_some() {
             continue; // уже ушло вместе с родителем
         } else {
-            check_item(i, home)
+            check_item(i, &guard.home)
+                .map_err(Refusal::from)
+                .and_then(|_| if i.kind == Kind::Trash { Ok(()) } else {
+                    guard.check(&i.path, how(i.kind), sure.get(&i.path).filter(|_| !forever).map_or(&[], |v| v))
+                })
                 .and_then(|_| match (i.kind, forever) {
                     // То, что в Корзине, можно только стереть, и только по явной команде.
-                    (Kind::Trash, false) => Err("err.in_trash".into()),
+                    (Kind::Trash, false) => Err(Msg::from("err.in_trash").into()),
                     // Несохранённую работу стираем только через Корзину, чтобы её можно было вернуть.
                     (Kind::Worktree, true) if !git::inspect(&i.path).clean() => {
-                        Err("err.only_trash".into())
+                        Err(Msg::from("err.only_trash").into())
                     }
                     (_, true) => {
                         let admin = (i.kind == Kind::Worktree)
                             .then(|| git::worktree_admin(&i.path)).flatten();
                         erase(&i.path)?;
                         forget_worktree(admin);
-                        Ok(())
+                        Ok(None)
                     }
-                    (_, false) => {
-                        back = trash(&i.path)?;
-                        Ok(())
-                    }
+                    (_, false) => Ok(trash(&i.path)?),
                 })
-                .err()
         };
-        let o = Outcome { path: i.path.clone(), size: i.size, error, back };
+        let o = Outcome::new(&i.path, i.size, done);
         step(n + 1, &o);
         out.push(o);
     }

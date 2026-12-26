@@ -2,8 +2,9 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { group, seg } from "./kit";
 import { attempt, call, date, h, LANGS, num, path, size, t } from "./lib";
+import { forget } from "./copies";
 import { ruleEditor } from "./lists";
-import { show, header, main, now, type Auto, type Page, type Settings } from "./shell";
+import { show, header, main, now, type Auto, type Page, type Settings, type Shield } from "./shell";
 import { updateRow } from "./update";
 
 const toggle = (on: boolean, change: (on: boolean) => unknown, label: string) =>
@@ -32,9 +33,18 @@ export function settingsPage(relabel: (lang: string) => Promise<unknown>): Page 
     } }, t("rule.quiet_add"))),
       v.quiet.length > 0 && h("ul", { class: "quiet" }, v.quiet.map((q) => h("li", { class: "row" }, h("span", { class: "grow1" }, path(q.path)), h("span", { class: "muted small" }, q.until ? t("rule.until", { date: date(q.until) }) : t("rule.forever")),
         h("button", { class: "link", onclick: async () => { await attempt(() => call("set_quiet", { path: q.path, days: null })); void refresh(); } }, t("rule.remove"))))));
+    const low = h("select", { "aria-label": t("set.low"), onchange: () => save("low_gb", low.value) }, [...new Set([0, 5, 10, 20, 50, 100, v.low_gb])].sort((a, b) => a - b).map((n) => h("option", { value: n }, n ? size(n * 1e9) : t("set.lang_auto"))));
+    low.value = String(v.low_gb);
+    const guard = async (x: Partial<Shield>) => { await attempt(() => call("set_shield", { shield: { ...v.shield, ...x } })); forget(); void refresh(); };
+    const mine = h("div", { class: "opt col" }, h("div", { class: "row" }, h("span", { class: "grow1" }, t("shield.mine"), h("p", { class: "muted" }, t("shield.mine_hint"))), h("button", { onclick: async () => {
+      const p = await open({ directory: true, multiple: false, defaultPath: now.st.home });
+      if (typeof p === "string") void guard({ own: [...v.shield.own, p] });
+    } }, t("shield.add"))),
+      v.shield.own.length > 0 && h("ul", { class: "quiet" }, v.shield.own.map((p) => h("li", { class: "row" }, h("span", { class: "grow1" }, path(p)), h("button", { class: "link", onclick: () => guard({ own: v.shield.own.filter((x) => x !== p) }) }, t("rule.remove"))))));
     body.replaceChildren(
       group(t("set.general"), false, [opt(t("set.lang"), null, lang), opt(t("set.theme"), null, theme), check("login"), check("tray_title")]),
-      group(t("rule.button"), false, [check("notify"), v.notify && h("div", { class: "opt" }, ruleEditor(v.rule, (rule) => attempt(() => call("set_rule", { rule })))), v.notify && quiet]),
+      group(t("rule.button"), false, [check("notify"), v.notify && h("div", { class: "opt" }, ruleEditor(v.rule, (rule) => attempt(() => call("set_rule", { rule })))), v.notify && quiet, v.notify && opt(t("set.low"), null, low)]),
+      group(t("shield.title"), t("shield.hint"), [...(["keys", "photos", "bases"] as const).map((k) => opt(t(`shield.${k}_name`), t(`shield.${k}_hint`), toggle(v.shield[k], (on) => guard({ [k]: on }), t(`shield.${k}_name`)))), mine]),
       group(t("nav.clean"), false, [autoEditor(v.auto)]),
       group(t("set.data"), false, [
         opt(t("access.title"), t(now.st.full_access ? "access.on" : "access.text"), !now.st.full_access && h("button", { class: "primary", onclick: () => show("access") }, t("access.open"))),

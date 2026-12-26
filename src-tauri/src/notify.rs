@@ -7,7 +7,7 @@ use objc2_foundation::{NSBundle, NSError, NSString};
 use objc2_user_notifications::*;
 use std::sync::OnceLock;
 
-static CLICK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+static CLICK: OnceLock<Box<dyn Fn(&str) + Send + Sync>> = OnceLock::new();
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -28,11 +28,11 @@ define_class!(
         fn clicked(
             &self,
             _c: &UNUserNotificationCenter,
-            _r: &UNNotificationResponse,
+            r: &UNNotificationResponse,
             done: &block2::DynBlock<dyn Fn()>,
         ) {
             if let Some(f) = CLICK.get() {
-                f();
+                f(&r.notification().request().identifier().to_string());
             }
             done.call(());
         }
@@ -47,7 +47,7 @@ fn center() -> Option<Retained<UNUserNotificationCenter>> {
 }
 
 /// Вызывается один раз на главном потоке.
-pub fn setup(on_click: impl Fn() + Send + Sync + 'static) {
+pub fn setup(on_click: impl Fn(&str) + Send + Sync + 'static) {
     let _ = CLICK.set(Box::new(on_click));
     let Some(c) = center() else { return };
     let d: Retained<Delegate> = unsafe { msg_send![Delegate::alloc(), init] };

@@ -7,6 +7,7 @@ use safer_core::agents::{self, Agent};
 use safer_core::dupes::Group;
 use safer_core::engine::Engine;
 use safer_core::grow::{self, Growth};
+use safer_core::guard::{Guard, Shield};
 use safer_core::history::History;
 use safer_core::junk::{self, GitCache, Item, Level};
 use safer_core::{now, sys};
@@ -120,6 +121,28 @@ impl App {
         v
     }
 
+    pub fn shield(&self) -> Shield {
+        self.json::<Shield>("shield").tidy()
+    }
+    /// Проверка перед удалением: с защитой, какой её задал человек прямо сейчас.
+    pub fn guard(&self) -> Guard {
+        Guard::new(&self.home, self.shield())
+    }
+
+    /// Когда предупреждать о нехватке места, в гигабайтах. 0: решаем сами по размеру диска.
+    pub fn low_gb(&self) -> u64 {
+        self.setting("low_gb", "0").parse().unwrap_or(0)
+    }
+    fn low_limit(&self, total: u64) -> u64 {
+        match self.low_gb() {
+            0 => (total / 20).min(20_000_000_000),
+            n => n * 1_000_000_000,
+        }
+    }
+    pub fn is_low(&self, d: &sys::DiskSpace) -> bool {
+        d.total > 0 && d.free < self.low_limit(d.total)
+    }
+
     pub fn disk(&self) -> sys::DiskSpace {
         sys::disk_space(&self.engine.root).unwrap_or_default()
     }
@@ -154,6 +177,13 @@ impl App {
         });
         // Программы открывают и закрывают чаще, чем меняется дерево, поэтому это не кешируем.
         programs::mark_busy(&mut v);
+        // Настройку защиты меняют в любой момент, поэтому и её смотрим каждый раз.
+        let shield = self.shield();
+        for i in v.iter_mut().filter(|i| i.kind != junk::Kind::Trash) {
+            if let Some(m) = shield.place(&i.path, &self.home) {
+                (i.level, i.picked, i.done, i.why) = (Level::Blocked, false, false, vec![m]);
+            }
+        }
         self.reclaim.store(total(&v), Release);
         v
     }
@@ -325,14 +355,23 @@ impl App {
             let _ = app.emit("alerts", ());
         }
         let d = self.disk();
-        let low = d.total > 0 && d.free < (d.total / 20).min(20_000_000_000);
         let said: i64 = self.setting("low_said", "0").parse().unwrap_or(0);
-        if low && ts - said > DAY && self.setting("notify", "1") == "1" {
-            let _ = self.history.lock().unwrap().set("low_said", &ts.to_string());
+        let then: u64 = self.setting("low_free", "0").parse().unwrap_or(0);
+        if said > 0 && d.free > self.low_limit(d.total) / 5 * 6 {
+            // Место снова есть: о следующей нехватке скажем сразу, не дожидаясь завтра.
+            let _ = self.history.lock().unwrap().set("low_said", "0");
+        }
+        // Раз в сутки, а если место тает на глазах, то и раньше.
+        if self.is_low(&d) && (ts - said > DAY || d.free < then / 2) && self.setting("notify", "1") == "1" {
+            let h = self.history.lock().unwrap();
+            let _ = h.set("low_said", &ts.to_string());
+            let _ = h.set("low_free", &d.free.to_string());
+            drop(h);
+            let junk = self.reclaim.load(Acquire);
             let title = i18n::t("notify.low_title", &[]);
             let body = i18n::t(
-                "notify.low_body",
-                &[("free", &i18n::size(d.free)), ("junk", &i18n::size(self.reclaim.load(Acquire)))],
+                if junk > 0 { "notify.low_body" } else { "notify.low_none" },
+                &[("free", &i18n::size(d.free)), ("junk", &i18n::size(junk))],
             );
             notify::show("low", &title, &body);
         }

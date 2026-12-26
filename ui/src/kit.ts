@@ -55,7 +55,7 @@ export const reveal = (p: string) => act("finder", t("ui.reveal"), () => attempt
 
 type Kid = Node | string | false | null | undefined;
 type Entry = {
-  lead?: Kid; pic?: Kid; name: Kid; tag?: Kid; at?: string; note?: Kid | Kid[]; meta?: Kid | Kid[];
+  lead?: Kid; pic?: Kid; name: Kid; tag?: Kid | Kid[]; at?: string; note?: Kid | Kid[]; meta?: Kid | Kid[];
   size: number | string; part?: number; under?: Kid; acts?: Kid[]; open?: () => unknown; dim?: boolean; more?: Kid;
 };
 /** Строка списка. Колонки общие на весь список, поэтому размеры и кнопки всегда стоят ровно. */

@@ -1,4 +1,4 @@
-use safer_core::{agents, apps, auto, clean, cloud, dupes, engine::Engine, git, grow, history::*, junk::*, kind, now, scan, tree::*};
+use safer_core::{agents, apps, auto, clean, cloud, dupes, engine::Engine, git, grow, guard::{Guard, How, Shield}, history::*, junk::*, kind, now, scan, tree::*};
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
@@ -24,6 +24,12 @@ fn full(root: &str) -> Tree {
 /// Состарить всё дерево на столько дней.
 fn age(dir: &str, days: u32) {
     sh(Path::new(dir), &format!("find . -exec touch -h -t $(date -v-{days}d +%Y%m%d%H%M) {{}} +"));
+}
+/// Проверка без условия о недавних правках: в тестах всё создано только что.
+fn calm(h: &str) -> Guard {
+    let mut g = Guard::new(h, Shield::default());
+    g.recent = 0;
+    g
 }
 const M: usize = 1 << 20;
 
@@ -254,17 +260,17 @@ fn worktrees_are_judged_and_kept_when_dirty() {
     // Между показом и удалением в чистом дереве появилась работа: не трогаем.
     let clean_item = level("clean").clone();
     file(format!("{h}/clean/work.txt"), 5);
-    let o = clean::clean(std::slice::from_ref(&clean_item), &h, true, |_, _| {});
+    let o = clean::clean(std::slice::from_ref(&clean_item), &calm(&h), true, &Default::default(), |_, _| {});
     assert_eq!(o[0].error.as_ref().unwrap().code, "err.changed");
     assert!(Path::new(&format!("{h}/clean/f.bin")).exists());
-    let o = clean::clean(&[level("locked").clone()], &h, true, |_, _| {});
+    let o = clean::clean(&[level("locked").clone()], &calm(&h), true, &Default::default(), |_, _| {});
     assert!(o[0].error.is_some());
     // Несохранённую работу нельзя стереть безвозвратно, даже если попросили.
-    let o = clean::clean(&[level("dirty").clone(), level("detached").clone()], &h, true, |_, _| {});
+    let o = clean::clean(&[level("dirty").clone(), level("detached").clone()], &calm(&h), true, &Default::default(), |_, _| {});
     assert!(o.iter().all(|o| o.error.as_ref().unwrap().code == "err.only_trash"));
     // Без новой работы удаляется, ветка в основном репозитории остаётся.
     fs::remove_file(format!("{h}/clean/work.txt")).unwrap();
-    let o = clean::clean(&[clean_item], &h, true, |_, _| {});
+    let o = clean::clean(&[clean_item], &calm(&h), true, &Default::default(), |_, _| {});
     assert_eq!(o[0].error, None);
     assert!(!Path::new(&format!("{h}/clean")).exists());
     assert!(git::git(&m, &["rev-parse", "clean"]).is_ok());
@@ -303,10 +309,10 @@ fn replaced_or_tracked_is_refused() {
     let i = find_it();
     fs::rename(format!("{m}/node_modules"), format!("{m}/keep")).unwrap();
     file(format!("{m}/node_modules/mine.txt"), 8 * M);
-    let o = clean::clean(&[i], &h, true, |_, _| {});
+    let o = clean::clean(&[i], &calm(&h), true, &Default::default(), |_, _| {});
     assert_eq!(o[0].error.as_ref().unwrap().code, "err.replaced");
     sh(Path::new(&m), "git add -f node_modules");
-    let o = clean::clean(&[find_it()], &h, true, |_, _| {});
+    let o = clean::clean(&[find_it()], &calm(&h), true, &Default::default(), |_, _| {});
     assert_eq!(o[0].error.as_ref().unwrap().code, "err.tracked");
     assert!(Path::new(&format!("{m}/node_modules/mine.txt")).exists());
 }
@@ -702,8 +708,8 @@ fn journal_brings_things_back() {
     file(format!("{back}/x"), 5);
     let ino = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&back).unwrap());
     let mut j = History::memory().unwrap();
-    let ok = |back| clean::Outcome { path: at.clone(), size: 5, error: None, back };
-    let bad = clean::Outcome { path: "/z".into(), size: 1, error: Some("err.gone".into()), back: None };
+    let ok = |back| clean::Outcome { path: at.clone(), size: 5, error: None, soft: vec![], back };
+    let bad = clean::Outcome { path: "/z".into(), size: 1, error: Some("err.gone".into()), soft: vec![], back: None };
     j.add_removed(now(), "clean", &[ok(Some((back.clone(), ino))), bad, ok(None)]).unwrap();
     let list = j.removed(10).unwrap();
     assert_eq!(list.len(), 2);
@@ -756,4 +762,74 @@ fn duplicates_are_exact_and_one_copy_stays() {
     // Оставшуюся копию изменили: вторую уже не трогаем.
     file(&all[0], 5);
     assert!(dupes::removable(&g, &all[1..]).is_err());
+}
+
+#[test]
+fn guard_looks_again_before_deleting() {
+    let (_d, h) = tmp();
+    let codes = |r: Result<(), safer_core::guard::Refusal>| match r {
+        Ok(()) => vec![],
+        Err(r) => { let mut v = vec![r.main.code]; v.extend(r.soft.iter().map(|m| m.code)); v }
+    };
+    let g = Guard::new(&h, Shield { own: vec![format!("{h}/dear")], ..Default::default() });
+    let see = |p: &str| codes(g.check(&format!("{h}/{p}"), How::ALL, &[]));
+
+    // Свежее, старое и открытое.
+    file(format!("{h}/box/a.bin"), 10);
+    assert_eq!(see("box"), ["err.recent", "err.recent"]);
+    assert!(g.check(&format!("{h}/box"), How::ALL, &["err.recent".into()]).is_ok());
+    age(&h, 3);
+    assert!(see("box").is_empty());
+    file(format!("{h}/held/deep/a.bin"), 10);
+    let open = format!("{h}/held/deep/a.bin");
+    let mut kid = Command::new("/usr/bin/tail").args(["-f", &open]).stdout(std::process::Stdio::null()).spawn().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let late = Guard::new(&h, Shield::default());
+    let r = late.check(&format!("{h}/held"), How::ALL, &["err.recent".into()]).unwrap_err();
+    kid.kill().unwrap();
+    kid.wait().unwrap();
+    assert_eq!((r.main.code, r.main.args["name"].as_str(), r.soft.len()), ("err.open", "tail", 0));
+
+    // Защищённое: своё, по месту и по имени, в обе стороны вложенности.
+    for (p, code) in [("dear/x/a", "shield.own"), (".ssh/config", "shield.keys"), ("Pictures/a.jpg", "shield.photos"),
+        ("old/pass.kdbx", "shield.keys"), ("work/Shots.photoslibrary/db/x", "shield.photos"), ("proj/data.sqlite", "shield.bases")] {
+        file(format!("{h}/{p}"), 10);
+        let top = p.split('/').next().unwrap();
+        assert_eq!(see(top), [code], "{p}");
+    }
+    assert_eq!(see("dear/x"), ["shield.own"]);
+    file(format!("{h}/node/node_modules/lib/test.db"), 10);
+    age(&h, 3);
+    assert!(see("node").is_empty(), "тестовая база внутри зависимостей");
+    let off = Guard::new(&h, Shield { bases: false, ..Default::default() });
+    assert!(off.check(&format!("{h}/proj"), How::ALL, &[]).is_ok());
+
+    // Репозиторий: сервер есть, но не всё отправлено.
+    let r = format!("{h}/repos/app");
+    fs::create_dir_all(&r).unwrap();
+    let at = Path::new(&r);
+    sh(at, "git init -q -b main . && git config user.email a@b.c && git config user.name a && echo 1 > f && git add . && git commit -qm 1");
+    age(&h, 3);
+    assert_eq!(see("repos"), ["err.no_server", "err.no_server"]);
+    sh(at, "git init -q --bare ../../server.git && git remote add origin ../../server.git && git push -q -u origin main");
+    age(&h, 3);
+    assert!(see("repos").is_empty());
+    assert!(git::on_server(&r, &h) && git::on_server(&format!("{r}/f"), &h));
+    sh(at, "echo KEY > .env && echo .env > .git/info/exclude && echo 2 > f && git commit -qam 2");
+    age(&h, 3);
+    let e = g.check(&format!("{h}/repos"), How::ALL, &[]).unwrap_err();
+    assert_eq!((e.main.code, e.main.args["files"].as_str(), e.main.args["commits"].as_str()), ("err.unsaved", "1", "1"));
+    assert!(!git::on_server(&r, &h) && !git::on_server(&format!("{r}/f"), &h));
+    // Согласие с одной причиной не распространяется на другую.
+    assert!(g.check(&format!("{h}/repos"), How::ALL, &["err.recent".into()]).is_err());
+    assert!(g.check(&format!("{h}/repos"), How::ALL, &["err.unsaved".into()]).is_ok());
+}
+
+#[test]
+fn time_machine_dates_are_read() {
+    let (_d, h) = tmp();
+    let p = format!("{h}/tm.plist");
+    fs::write(&p, r#"<?xml version="1.0"?><plist version="1.0"><dict><key>Destinations</key><array><dict><key>SnapshotDates</key><array><date>2026-01-02T00:00:00Z</date><date>2026-01-05T00:00:00Z</date></array></dict></array></dict></plist>"#).unwrap();
+    assert_eq!(safer_core::copies::last_backup(&p), Some(1767571200));
+    assert_eq!(safer_core::copies::last_backup("/none"), None);
 }

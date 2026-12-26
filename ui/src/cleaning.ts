@@ -23,12 +23,28 @@ export const sum = (v: Item[]) => {
     .reduce((a, i) => a + i.size, 0);
 };
 
-/** Итог удаления: сколько ушло и что не удалось. */
-export async function report(out: Outcome[], done: string) {
-  const good = out.filter((o) => !o.error), bad = out.filter((o) => o.error);
+/** Причины, которые человек прочитал и принял: коды по путям. */
+export type Sure = Record<string, string[]>;
+/**
+ * Итог удаления: сколько ушло и что осталось. Если программа остановилась из осторожности, а не потому что нельзя,
+ * `again` отправит оставшееся в Корзину с согласия человека.
+ */
+export async function report(out: Outcome[], done: string, again?: (sure: Sure) => Promise<Outcome[] | undefined>): Promise<string[]> {
+  const good = out.filter((o) => !o.error), held = out.filter((o) => o.error && o.soft.length && again), bad = out.filter((o) => o.error && !held.includes(o));
   if (good.length) toast(t(done, { size: size(good.reduce((a, o) => a + o.size, 0)) }));
   if (bad.length) await confirm(t("clean.failed", { n: num(bad.length) }), h("ul", { class: "risky" }, bad.slice(0, 20).map((o) => h("li", null, path(o.path), ": ", say(o.error)))), "OK");
-  return good.map((o) => o.path);
+  const gone = good.map((o) => o.path);
+  if (held.length) {
+    const shown = held.slice(0, 30);
+    const ok = await confirm(t("clean.held", { n: num(held.length) }), [
+      h("ul", { class: "risky" }, shown.map((o) => h("li", null, h("b", null, path(o.path)), o.soft.map((m) => h("div", null, say(m)))))),
+      h("p", { class: "muted" }, t("clean.held_hint")),
+    ], t("clean.anyway"));
+    // Согласие относится только к тому, что было на экране.
+    const more = ok && (await again!(Object.fromEntries(shown.map((o) => [o.path, o.soft.map((m) => m.code)]))));
+    if (more) gone.push(...(await report(more, "clean.done_trash")));
+  }
+  return gone;
 }
 
 /** Показывает, что именно уйдёт, спрашивает и удаляет. Возвращает удалённые пути. */
@@ -41,11 +57,15 @@ export async function cleanItems(on: Item[], forever: boolean, busy?: (on: boole
     rest.length > 0 && h("ul", { class: "going" }, rest.map((i) => h("li", null, h("span", null, h("bdi", null, i.title), " ", path(i.path)), h("b", null, size(i.size))))),
   ], t(forever ? "clean.forever" : "ui.trash"), forever);
   if (!ok) return;
-  busy?.(true);
-  const out = await attempt(() => call<Outcome[]>("clean", { paths: on.map((i) => i.path), forever }));
-  busy?.(false);
+  const go = async (paths: string[], forever: boolean, sure: Sure = {}) => {
+    busy?.(true);
+    const out = await attempt(() => call<Outcome[]>("clean", { paths, forever, sure }));
+    busy?.(false);
+    return out;
+  };
+  const out = await go(on.map((i) => i.path), forever);
   if (!out) return;
-  const gone = await report(out, forever ? "clean.done_forever" : "clean.done_trash");
+  const gone = await report(out, forever ? "clean.done_forever" : "clean.done_trash", (sure) => go(Object.keys(sure), false, sure));
   gone.forEach((p) => chosen.delete(p));
   return gone;
 }

@@ -114,6 +114,12 @@ impl Drop for Room {
 }
 
 fn source(s: &App, path: &str) -> Result<(u64, u64, bool), Msg> {
+    // Фото и базы увозить можно: их копия будет в облаке. Ключам и папкам человека там не место.
+    let shield = safer_core::guard::Shield { photos: false, bases: false, ..s.shield() };
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if let Some(m) = shield.place(path, &s.home).or_else(|| shield.name(name).map(|c| Msg::new(c).with("name", name))) {
+        return Err(m);
+    }
     let (ino, size, pack) = {
         let t = s.engine.tree.read().unwrap();
         let (id, pack) = cloud::check_source(&t, path, &s.home)?;
@@ -189,7 +195,7 @@ fn go(app: &AppHandle, s: &App, path: &str, place: &str, mut step: impl FnMut(&P
     }
     clean::same_object(path, ino)?;
     let back = clean::trash(path)?;
-    tidy::log(s, "cloud", &[Outcome { path: path.into(), size, error: None, back }]);
+    tidy::log(s, "cloud", &[Outcome::new(path, size, Ok(back))]);
     if let Some((_, p)) = parcel {
         let away = Away { place: place.id.clone(), at: m.to.clone(), id: m.id.clone(), sum: p.sum, plain: p.plain };
         let _ = s.history.lock().unwrap().set_away(path, &away);

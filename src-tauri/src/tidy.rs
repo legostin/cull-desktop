@@ -36,7 +36,7 @@ pub fn run(app: &AppHandle, s: &App) {
         return;
     }
     let _ = s.history.lock().unwrap().set("auto_last", &now().to_string());
-    let out = clean::clean(&items, &s.home, false, |_, _| {});
+    let out = clean::clean(&items, &s.guard(), false, &Default::default(), |_, _| {});
     log(s, "auto", &out);
     let gone: Vec<&Outcome> = out.iter().filter(|o| o.error.is_none()).collect();
     s.engine.removed(&gone.iter().map(|o| o.path.clone()).collect::<Vec<_>>());

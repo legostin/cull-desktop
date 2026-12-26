@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { lineChart, spark, type Point } from "./charts";
 import { chosen, cleanItems, FACE, ORDER, report, sum, type Item } from "./cleaning";
 import { offload } from "./cloud";
+import { copyTag } from "./copies";
 import { act, badge, blank, by, entry, figure, guard, listing, picture, reveal, seg, sorter, waiting } from "./kit";
 import { ago, attempt, base_name, call, confirm, delta, h, num, path, say, size, t } from "./lib";
 import { header, main, now, show, toMap, type Folder, type FolderRule, type Outcome, type Page, type Rule, type Settings } from "./shell";
@@ -24,6 +25,13 @@ const HEAD = 8;
  * а мелочь собрана в одну строку, чтобы длинный список можно было охватить взглядом.
  */
 export function cleanPage(at = ""): Page {
+  // Сюда ведёт предупреждение о нехватке места: прежние отметки снимаем, остаётся только безопасное.
+  const low = at === "low";
+  if (low) {
+    chosen.clear();
+    level = "safe";
+    at = "";
+  }
   if (at) opened.add(at);
   const body = h("div", { class: "scroll" }, waiting(t("ui.loading"))), bar = h("footer", { class: "action" });
   const order = sorter<Item>("clean", { size: by.size, date: by.date, name: by.name((i) => i.title) }, () => draw());
@@ -58,7 +66,8 @@ export function cleanPage(at = ""): Page {
     return entry({
       lead: tick && h("input", { type: "checkbox", "aria-label": i.title, disabled: !isFree(i), checked: isOn(i), onchange: (e: Event) => { chosen.set(i.path, (e.target as HTMLInputElement).checked); draw(); } }),
       pic: picture(i.path, i.kind !== "big_file" && i.kind !== "download"), name: i.title, open: () => flip(i.path), dim: !!i.busy,
-      tag: i.busy ? h("span", { class: "tag told" }, t("busy.close", { name: i.busy })) : i.level !== "safe" && tick && h("span", { class: "tag " + i.level }, t("level." + i.level)),
+      tag: i.busy ? h("span", { class: "tag told" }, t("busy.close", { name: i.busy })) : i.level === "blocked" ? h("span", { class: "tag held" }, t(i.why[0]?.code.startsWith("shield.") ? "shield.tag" : "level.blocked"))
+        : i.level !== "safe" && [tick && h("span", { class: "tag " + i.level }, t("level." + i.level)), i.kind !== "trash" && copyTag(i.path, i.mtime)],
       at: i.path, meta: ago(i.mtime), size: i.size, part: i.size / top,
       acts: [act("info", t("clean.why"), () => flip(i.path)), !tick && act("cloud", t("cloud.send"), () => offload(i.path, i.size)), reveal(i.path)],
       more: more && h("p", { class: "note" }, say(i.what), ". ", i.branch && h("code", null, i.branch), i.branch && " ", i.why.map(say).join(". ") + (i.why.length ? "." : "")),
@@ -81,7 +90,8 @@ export function cleanPage(at = ""): Page {
     const fits = (i: Item) => (level === "all" || i.level === level) && (!q || i.title.toLowerCase().includes(q) || i.path.toLowerCase().includes(q));
     const groups = [...ORDER.map((k) => [k, items.filter((i) => i.kind === k && fits(i)), true] as const), ["big_file", big.filter(fits), false] as const]
       .filter((g) => g[1].length).sort((a, b) => sum(b[1]) - sum(a[1]));
-    body.replaceChildren(...(groups.length ? groups.map(([k, v, tick]) => {
+    const warn = low && now.st.low && h("div", { class: "notice low" }, badge("disk", "var(--bad)"), h("p", null, h("b", null, t("clean.low", { free: size(now.st.disk.free), size: size(sum(items.filter(isOn))) })), h("span", { class: "muted" }, t("clean.low_hint"))));
+    body.replaceChildren(...(warn ? [warn] : []), ...(groups.length ? groups.map(([k, v, tick]) => {
       const isOpen = !!q || opened.has(k);
       return h("section", { class: "sheet kindset", "data-kind": k },
         h("div", { class: "kindhead" }, tick ? tickAll(v, t("junk." + k)) : h("span", { class: "nobox" }), 
@@ -192,7 +202,7 @@ export function reposPage(): Page {
       h("div", { class: "sheet" }, listing(order.sort(list).slice(0, 300).map((r) => {
         const parts = [Math.max(0, r.size - r.git - r.deps - r.build), r.git, r.deps, r.build];
         return entry({
-          pic: picture(r.path), name: r.name, open: () => toMap(r.path), at: r.path, tag: r.worktree && h("span", { class: "tag" }, "worktree"),
+          pic: picture(r.path), name: r.name, open: () => toMap(r.path), at: r.path, tag: [r.worktree && h("span", { class: "tag" }, "worktree"), copyTag(r.path, r.mtime)],
           meta: [r.stack.length > 0 && h("div", null, r.stack.join(", ")), ago(r.mtime)], size: r.size, acts: [act("map", t("slice.map"), () => toMap(r.path)), reveal(r.path)],
           more: h("div", { class: "bar", style: { width: Math.max(2, (r.size / top) * 100) + "%" } }, parts.map((p, i) => p / r.size > 0.005 && h("i", { style: { "flex-grow": p / r.size, background: `var(${COL[i][1]})` }, title: `${word(COL[i][0])}: ${size(p)}` }))),
         });

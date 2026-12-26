@@ -4,14 +4,15 @@ import { h, t, type Msg } from "./lib";
 import type { Outside, Point } from "./charts";
 import { goTo } from "./map";
 
-export type Status = { disk: { total: number; free: number; used: number }; files: number; outside: Outside; scanned_at: number; scanning: boolean; ready: boolean; full_access: boolean; home: string; reclaim: number; trash: number | null; forecast: { state: "early"; days: number } | { state: "steady" } | { state: "full"; days: number; per_day: number } };
+export type Status = { disk: { total: number; free: number; used: number }; files: number; outside: Outside; scanned_at: number; scanning: boolean; ready: boolean; full_access: boolean; home: string; reclaim: number; trash: number | null; low: boolean; forecast: { state: "early"; days: number } | { state: "steady" } | { state: "full"; days: number; per_day: number } };
 export type Growth = { path: string; before: number; now: number; repo: boolean; causes: { name: string; size: number; kind: string | null }[] };
 export type Rule = { gb: number; percent: number; both: boolean; hours: number };
 export type FolderRule = ({ mode: "own" } & Rule) | { mode: "off" };
 export type Folder = { path: string; size: number | null; day_ago: number | null; rule: FolderRule | null; points: Point[] };
 export type Auto = { on: boolean; days: number; free_gb: number };
-export type Settings = { lang: string; lang_now: string; theme: string; notify: boolean; tray_title: boolean; rule: Rule; quiet: { path: string; until: number }[]; auto: Auto; update: boolean; login: boolean };
-export type Outcome = { path: string; size: number; error: Msg | null };
+export type Shield = { keys: boolean; photos: boolean; bases: boolean; own: string[] };
+export type Settings = { lang: string; lang_now: string; theme: string; notify: boolean; tray_title: boolean; rule: Rule; quiet: { path: string; until: number }[]; shield: Shield; low_gb: number; auto: Auto; update: boolean; login: boolean };
+export type Outcome = { path: string; size: number; error: Msg | null; soft: Msg[] };
 export type Page = { refresh: () => unknown; close?: () => void };
 
 export const main = h("main");

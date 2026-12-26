@@ -164,16 +164,16 @@ pub fn uninstall(s: &App, path: &str, also: &[String]) -> Result<Vec<Outcome>, M
         return Err(Msg::new("err.running").with("name", &f.app.name));
     }
     apps::check_app(path, &s.home, f.ino)?;
+    let shield = s.shield();
     // Если само приложение не удалилось, его данные остаются на месте.
     let back = clean::trash(path)?;
-    let mut out = vec![Outcome { path: path.into(), size: f.app.size, error: None, back }];
+    let mut out = vec![Outcome::new(path, f.app.size, Ok(back))];
     for p in f.pieces.iter().filter(|p| also.contains(&p.path)) {
-        let done = clean::check_path(&p.path, &s.home).and_then(|_| clean::trash(&p.path));
-        let (back, error) = match done {
-            Ok(b) => (b, None),
-            Err(e) => (None, Some(e)),
-        };
-        out.push(Outcome { path: p.path.clone(), size: p.size, error, back });
+        // Программа уже закрыта, а её данные человек отметил сам. Защищённые папки не отдаём и здесь.
+        let done = shield.place(&p.path, &s.home).map_or(Ok(()), Err)
+            .and_then(|_| clean::check_path(&p.path, &s.home))
+            .and_then(|_| clean::trash(&p.path));
+        out.push(Outcome::new(&p.path, p.size, done.map_err(Into::into)));
     }
     let gone: Vec<String> = out.iter().filter(|o| o.error.is_none()).map(|o| o.path.clone()).collect();
     s.engine.removed(&gone);

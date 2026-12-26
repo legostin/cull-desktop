@@ -1,7 +1,9 @@
 import { offload } from "./cloud";
-import { show } from "./shell";
-import { attempt, base_name, call, confirm, h, path, short, size, t, toast } from "./lib";
+import { show, type Outcome } from "./shell";
+import { attempt, base_name, call, confirm, h, path, short, size, t } from "./lib";
 import { act, by, figure, reveal, sorter } from "./kit";
+import { report } from "./cleaning";
+import { copyNote, protect } from "./copies";
 import { kindsBar, outsideHint, outsideName, type Outside, type Share } from "./charts";
 
 type Rect = { name: string; tag: "system" | "hidden" | null; up: number; depth: number; x: number; y: number; w: number; h: number; size: number; dir: boolean; junk: number };
@@ -130,14 +132,16 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
     const q = data?.rects.findIndex((_, i) => full(i) === p) ?? -1;
     const bytes = p === data?.path ? data.size : q >= 0 ? data!.rects[q].size : d.kinds.reduce((a, k) => a + k.size, 0);
     const top = d.children[0]?.size || 1;
+    const copy = p !== data?.path && p !== "/" ? copyNote(p) : undefined;
     side.replaceChildren(
       h("h2", null, h("bdi", null, p === "/" ? t("map.disk") : base_name(p))),
       figure(bytes),
       p.endsWith(".code_sign_clone") ? h("p", null, t("what.sign_clone")) : "",
+      copy || "",
       h("div", { class: "row" },
         p !== current && d.children.length > 0 && h("button", { class: "primary", onclick: () => enter(p) }, t("map.open")),
         p !== current && h("button", { onclick: () => trash(p, bytes) }, t("ui.trash")),
-        p !== current && act("cloud", t("cloud.send"), () => offload(p, bytes)), p !== current ? reveal(p) : h("button", { onclick: () => attempt(() => call("reveal", { path: p })) }, t("ui.reveal"))),
+        p !== current && act("cloud", t("cloud.send"), () => offload(p, bytes)), p !== current ? [act("lock", t("shield.put"), () => protect(p)), reveal(p)] : h("button", { onclick: () => attempt(() => call("reveal", { path: p })) }, t("ui.reveal"))),
       d.children.length > 0 && kindsBar(d.kinds, p === data?.path ? data.outside : []) || "",
       d.children.length > 1 ? h("div", { class: "row between" }, h("h3", null, t("map.inside")), order.el) : "",
       h("ol", { class: "list" }, order.sort([...d.children, ...(p === data?.path ? data.outside : []).map(([tag, bytes]) => ({ name: outsideName(tag), size: bytes, files: 0, mtime: 0, dir: false, denied: false, tag }))]).slice(0, 60).map((c) =>
@@ -153,8 +157,9 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
     const ok = await confirm(t("map.trash_title", { name: base_name(p) }),
       [h("p", null, path(p)), h("p", null, t("clean.trash_note", { size: size(bytes) }))], t("ui.trash"));
     if (!ok) return;
-    if ((await attempt(async () => { await call("trash_path", { path: p }); return true; }))) {
-      toast(t("clean.done_trash", { size: size(bytes) }));
+    const go = async (sure = {}) => { const o = await attempt(() => call<Outcome>("trash_path", { path: p, sure })); return o && [o]; };
+    const out = await go();
+    if (out && (await report(out, "clean.done_trash", go)).length) {
       picked = "";
       void load();
     }

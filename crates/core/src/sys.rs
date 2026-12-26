@@ -373,35 +373,113 @@ pub fn protected_dirs(home: &str) -> Vec<String> {
     .collect()
 }
 
-/// Рабочие папки запущенных программ: путь и имя. Оболочки не считаем, они ничего не делают сами.
-pub fn working_dirs() -> Vec<(String, String)> {
+/// Кто чем занят: открытый файл, сама запущенная программа или её рабочая папка.
+#[derive(Debug, Clone)]
+pub struct User {
+    pub path: String,
+    pub name: String,
+    pub cwd: bool,
+}
+
+const PROC_PIDLISTFDS: libc::c_int = 1;
+const FD_VNODE: u32 = 1;
+const PROC_PIDFDVNODEPATHINFO: libc::c_int = 2;
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct FdInfo {
+    fd: i32,
+    kind: u32,
+}
+#[repr(C)]
+struct FdPath {
+    file: [u64; 3],
+    at: libc::vnode_info_path,
+}
+unsafe extern "C" {
+    fn proc_pidfdinfo(pid: libc::c_int, fd: libc::c_int, flavor: libc::c_int, buf: *mut libc::c_void, size: libc::c_int) -> libc::c_int;
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(b.len())]).into_owned()
+}
+fn path_in(v: &libc::vnode_info_path) -> String {
+    text(unsafe { std::slice::from_raw_parts((&raw const v.vip_path).cast::<u8>(), libc::PATH_MAX as usize) })
+}
+
+/// Запущенные программы: номер, путь и имя, понятное человеку.
+fn programs() -> Vec<(i32, String, String)> {
     let mut pids = vec![0i32; 8192];
     let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), (pids.len() * 4) as i32) }.max(0);
     pids.truncate(n as usize);
-    let text = |b: &[u8]| String::from_utf8_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(b.len())]).into_owned();
     pids.into_iter()
         .filter(|p| *p > 0 && *p != std::process::id() as i32)
-        .filter_map(|pid| unsafe {
-            let mut i: libc::proc_vnodepathinfo = std::mem::zeroed();
-            let size = size_of_val(&i) as i32;
-            if libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, (&raw mut i).cast(), size) != size {
-                return None;
-            }
-            let raw = std::slice::from_raw_parts((&raw const i.pvi_cdir.vip_path).cast::<u8>(), libc::PATH_MAX as usize);
-            let cwd = text(raw);
-            if cwd.len() < 2 {
-                return None;
-            }
+        .map(|pid| {
             let mut b = vec![0u8; 4096];
-            libc::proc_pidpath(pid, b.as_mut_ptr().cast(), b.len() as u32);
+            unsafe { libc::proc_pidpath(pid, b.as_mut_ptr().cast(), b.len() as u32) };
             let exe = text(&b);
             let name = exe.rsplit('/').next().unwrap_or("").to_string();
-            let shell = matches!(name.as_str(), "zsh" | "bash" | "fish" | "sh" | "login" | "tmux" | "git" | "");
             // Claude Code запускается из файла, названного номером версии.
             let name = if exe.contains("/claude/versions/") || exe.contains("/claude-code/") { "Claude Code".into() } else { name };
-            (!shell).then_some((cwd, name))
+            (pid, exe, name)
         })
         .collect()
+}
+
+fn cwd(pid: i32) -> Option<String> {
+    unsafe {
+        let mut i: libc::proc_vnodepathinfo = std::mem::zeroed();
+        let size = size_of_val(&i) as i32;
+        if libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, (&raw mut i).cast(), size) != size {
+            return None;
+        }
+        Some(path_in(&i.pvi_cdir)).filter(|p| p.len() > 1)
+    }
+}
+
+fn shell(name: &str) -> bool {
+    matches!(name, "zsh" | "bash" | "fish" | "sh" | "login" | "tmux" | "git" | "")
+}
+
+/// Рабочие папки запущенных программ: путь и имя. Оболочки не считаем, они ничего не делают сами.
+pub fn working_dirs() -> Vec<(String, String)> {
+    programs().into_iter().filter(|p| !shell(&p.2)).filter_map(|p| Some((cwd(p.0)?, p.2))).collect()
+}
+
+/// Всё, что программы этого человека держат открытым. Чужие процессы macOS не показывает.
+pub fn open_files() -> Vec<User> {
+    let mut out = Vec::new();
+    for (pid, exe, name) in programs() {
+        // Поиск и предпросмотр macOS заглядывают в файлы на мгновение и сами их отпускают.
+        if ["mdworker", "mds", "mdbulkimport", "QuickLook", "com.apple.quicklook"].iter().any(|p| name.starts_with(p)) {
+            continue;
+        }
+        if !shell(&name) && let Some(path) = cwd(pid) {
+            out.push(User { path, name: name.clone(), cwd: true });
+        }
+        let one = size_of::<FdInfo>();
+        let need = unsafe { libc::proc_pidinfo(pid, PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) }.max(0) as usize;
+        let mut fds = vec![FdInfo { fd: 0, kind: 0 }; need / one + 32];
+        let got = unsafe { libc::proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), (fds.len() * one) as i32) };
+        fds.truncate(got.max(0) as usize / one);
+        for f in fds.into_iter().filter(|f| f.kind == FD_VNODE) {
+            unsafe {
+                let mut i: FdPath = std::mem::zeroed();
+                let size = size_of::<FdPath>() as i32;
+                if proc_pidfdinfo(pid, f.fd, PROC_PIDFDVNODEPATHINFO, (&raw mut i).cast(), size) == size {
+                    out.push(User { path: path_in(&i.at), name: name.clone(), cwd: false });
+                }
+            }
+        }
+        out.push(User { path: exe, name, cwd: false });
+    }
+    // Корень данных macOS виден под двумя именами, у нас везде короткое.
+    out.iter_mut().for_each(|u| {
+        if u.path.starts_with(crate::tree::DATA_VOLUME) {
+            u.path = crate::tree::user_path(&u.path).to_string();
+        }
+    });
+    out.retain(|u| u.path.len() > 1);
+    out
 }
 
 #[cfg(test)]

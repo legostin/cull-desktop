@@ -92,6 +92,8 @@ export function homePage(): Page {
           h("div", null, figure(st.reclaim), h("p", { class: "muted" }, t("home.reclaim"))),
           h("div", { class: "row" }, h("button", { class: "primary", disabled: !st.reclaim, onclick: async () => clean((await call<Item[]>("junk")).filter((i) => i.picked && i.level === "safe" && !i.busy)) }, t("home.clean_now")),
             h("button", { onclick: () => show("clean") }, t("home.review"))))),
+      now.st.low && h("div", { class: "notice low" }, badge("disk", "var(--bad)"), h("p", null, h("b", null, t("notify.low_title")), h("span", { class: "muted" }, t(st.reclaim ? "notify.low_body" : "notify.low_none", { free: size(d.free), junk: size(st.reclaim) }))),
+        h("button", { class: "primary", onclick: () => show("clean/low") }, t("home.review"))) || "",
       notice);
     if (held) hero.querySelector<HTMLElement>(`[data-part="${held}"]`)?.focus();
   };

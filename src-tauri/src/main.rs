@@ -139,6 +139,8 @@ fn main() {
             commands::set_rule,
             commands::set_folder_rule,
             commands::set_quiet,
+            commands::set_shield,
+            commands::copies,
             commands::version,
             commands::update_check,
             commands::update_install,
@@ -156,7 +158,7 @@ fn main() {
             let h = app.handle().clone();
             tray::create(&h)?;
             let click = h.clone();
-            notify::setup(move || open_window(&click, "home"));
+            notify::setup(move |id| open_window(&click, if id == "low" { "clean/low" } else { "home" }));
             if s.setting("notify", "1") == "1" {
                 notify::ask_permission();
             }
