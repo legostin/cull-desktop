@@ -1,0 +1,320 @@
+//! Тонкие обёртки над системными вызовами macOS.
+use std::ffi::CString;
+use std::io;
+use std::path::Path;
+
+pub const VREG: u32 = 1;
+pub const VDIR: u32 = 2;
+
+const ATTR_CMN_NAME: u32 = 0x0000_0001;
+const ATTR_CMN_OBJTYPE: u32 = 0x0000_0008;
+const ATTR_CMN_MODTIME: u32 = 0x0000_0400;
+const ATTR_CMN_FILEID: u32 = 0x0200_0000;
+const ATTR_CMN_ERROR: u32 = 0x2000_0000;
+const ATTR_CMN_RETURNED_ATTRS: u32 = 0x8000_0000;
+const ATTR_DIR_MOUNTSTATUS: u32 = 0x0000_0004;
+const ATTR_FILE_LINKCOUNT: u32 = 0x0000_0001;
+const ATTR_FILE_ALLOCSIZE: u32 = 0x0000_0004;
+// Расширенные атрибуты передаются в поле fork при FSOPT_ATTR_CMN_EXTENDED.
+const ATTR_CMNEXT_CLONEID: u32 = 0x0000_0100;
+const ATTR_CMNEXT_CLONE_REFCNT: u32 = 0x0000_1000;
+const FSOPT_NOFOLLOW: u64 = 1;
+const FSOPT_ATTR_CMN_EXTENDED: u64 = 0x20;
+/// Отличает идентификатор клона от номера inode.
+const CLONE: u64 = 1 << 63;
+
+#[repr(C)]
+struct AttrList {
+    bitmapcount: u16,
+    reserved: u16,
+    common: u32,
+    vol: u32,
+    dir: u32,
+    file: u32,
+    fork: u32,
+}
+
+unsafe extern "C" {
+    fn getattrlistbulk(
+        dirfd: libc::c_int,
+        alist: *const AttrList,
+        buf: *mut libc::c_void,
+        size: libc::size_t,
+        options: u64,
+    ) -> libc::c_int;
+    fn getattrlist(
+        path: *const libc::c_char,
+        alist: *const AttrList,
+        buf: *mut libc::c_void,
+        size: libc::size_t,
+        options: u32,
+    ) -> libc::c_int;
+    fn setiopolicy_np(iotype: libc::c_int, scope: libc::c_int, policy: libc::c_int) -> libc::c_int;
+}
+
+pub struct RawEntry<'a> {
+    pub name: &'a str,
+    pub kind: u32,
+    pub mtime: u32,
+    pub ino: u64,
+    pub alloc: u64,
+    /// Общие данные: одинаковый ключ у жёстких ссылок и у клонов APFS одного файла.
+    pub shared: Option<u64>,
+    pub mountpoint: bool,
+}
+
+/// Буфер для getattrlistbulk, выровненный по 8 байт. Один на поток.
+pub struct DirBuf(Vec<u64>);
+impl Default for DirBuf {
+    fn default() -> Self {
+        DirBuf(vec![0; 32 * 1024 / 8])
+    }
+}
+
+struct Fd(libc::c_int);
+impl Drop for Fd {
+    fn drop(&mut self) {
+        unsafe { libc::close(self.0) };
+    }
+}
+
+/// Читает каталог вместе с метаданными: один системный вызов на сотни файлов.
+pub fn read_dir_bulk(
+    path: &str,
+    buf: &mut DirBuf,
+    mut each: impl FnMut(RawEntry<'_>),
+) -> io::Result<()> {
+    let c = CString::new(path).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let raw = unsafe { libc::open(c.as_ptr(), flags) };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let fd = Fd(raw);
+    let list = AttrList {
+        bitmapcount: 5,
+        reserved: 0,
+        common: ATTR_CMN_RETURNED_ATTRS
+            | ATTR_CMN_NAME
+            | ATTR_CMN_ERROR
+            | ATTR_CMN_OBJTYPE
+            | ATTR_CMN_MODTIME
+            | ATTR_CMN_FILEID,
+        vol: 0,
+        dir: ATTR_DIR_MOUNTSTATUS,
+        file: ATTR_FILE_LINKCOUNT | ATTR_FILE_ALLOCSIZE,
+        fork: ATTR_CMNEXT_CLONEID | ATTR_CMNEXT_CLONE_REFCNT,
+    };
+    let options = FSOPT_NOFOLLOW | FSOPT_ATTR_CMN_EXTENDED;
+    let bytes = buf.0.len() * 8;
+    loop {
+        let n = unsafe {
+            getattrlistbulk(fd.0, &list, buf.0.as_mut_ptr().cast(), bytes, options)
+        };
+        if n < 0 {
+            let e = io::Error::last_os_error();
+            match e.raw_os_error() {
+                Some(libc::EINTR) => continue,
+                // Известная причуда APFS: ERANGE вместо 0 после точно заполненного буфера.
+                Some(libc::ERANGE) => return Ok(()),
+                _ => return Err(e),
+            }
+        }
+        if n == 0 {
+            return Ok(());
+        }
+        let all: &[u8] = &bytemuck::cast_slice(&buf.0)[..bytes];
+        let mut off = 0usize;
+        for _ in 0..n {
+            let len = u32_at(all, off) as usize;
+            if len < 24 || off + len > all.len() {
+                return Err(io::Error::from(io::ErrorKind::InvalidData));
+            }
+            if let Some(e) = parse(&all[off..off + len]) {
+                each(e);
+            }
+            off += len;
+        }
+    }
+}
+
+fn u32_at(b: &[u8], o: usize) -> u32 {
+    u32::from_ne_bytes(b[o..o + 4].try_into().unwrap())
+}
+fn u64_at(b: &[u8], o: usize) -> u64 {
+    u64::from_ne_bytes(b[o..o + 8].try_into().unwrap())
+}
+
+fn parse(r: &[u8]) -> Option<RawEntry<'_>> {
+    let (common, dir, file, ext) = (u32_at(r, 4), u32_at(r, 12), u32_at(r, 16), u32_at(r, 20));
+    let mut p = 24;
+    if common & ATTR_CMN_ERROR != 0 {
+        if u32_at(r, p) != 0 {
+            return None;
+        }
+        p += 4;
+    }
+    if common & ATTR_CMN_NAME == 0 {
+        return None;
+    }
+    let start = p + u32_at(r, p) as i32 as usize;
+    let len = u32_at(r, p + 4) as usize;
+    let name = std::str::from_utf8(r.get(start..start + len.checked_sub(1)?)?).ok()?;
+    p += 8;
+    let mut e =
+        RawEntry { name, kind: 0, mtime: 0, ino: 0, alloc: 0, shared: None, mountpoint: false };
+    if common & ATTR_CMN_OBJTYPE != 0 {
+        e.kind = u32_at(r, p);
+        p += 4;
+    }
+    if common & ATTR_CMN_MODTIME != 0 {
+        e.mtime = (u64_at(r, p) as i64).clamp(0, u32::MAX as i64) as u32;
+        p += 16;
+    }
+    if common & ATTR_CMN_FILEID != 0 {
+        e.ino = u64_at(r, p);
+        p += 8;
+    }
+    if dir & ATTR_DIR_MOUNTSTATUS != 0 {
+        e.mountpoint = u32_at(r, p) & 1 != 0;
+        p += 4;
+    }
+    if file & ATTR_FILE_LINKCOUNT != 0 {
+        if u32_at(r, p) > 1 {
+            e.shared = Some(e.ino);
+        }
+        p += 4;
+    }
+    if file & ATTR_FILE_ALLOCSIZE != 0 {
+        e.alloc = u64_at(r, p);
+        p += 8;
+    }
+    if e.kind == VREG && ext & ATTR_CMNEXT_CLONEID != 0 {
+        let id = u64_at(r, p);
+        p += 8;
+        if ext & ATTR_CMNEXT_CLONE_REFCNT != 0 && u32_at(r, p) > 1 && e.shared.is_none() {
+            e.shared = Some(id | CLONE);
+        }
+    }
+    Some(e)
+}
+
+/// Запрещает процессу скачивать файлы из iCloud, когда мы просто смотрим на каталоги.
+pub fn never_download_cloud_files() {
+    unsafe { setiopolicy_np(3, 0, 1) };
+}
+
+/// Фоновая работа уступает диск остальным программам. Обычный режим нужен, только пока человек ждёт скан.
+pub fn yield_disk(on: bool) {
+    const DISK: libc::c_int = 0;
+    const PROCESS: libc::c_int = 0;
+    const UTILITY: libc::c_int = 4;
+    unsafe { setiopolicy_np(DISK, PROCESS, if on { UTILITY } else { 0 }) };
+}
+
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct DiskSpace {
+    pub total: u64,
+    pub free: u64,
+    pub used: u64,
+}
+
+pub fn disk_space(path: &str) -> io::Result<DiskSpace> {
+    let c = CString::new(path)?;
+    let mut s: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c.as_ptr(), &mut s) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let b = s.f_bsize as u64;
+    let (total, free) = (s.f_blocks * b, s.f_bavail * b);
+    Ok(DiskSpace { total, free, used: total.saturating_sub(free) })
+}
+
+/// Сколько занимает сам том. На диске APFS рядом с ним лежат система, Preboot, Recovery и подкачка,
+/// и все они делят одно свободное место.
+pub fn volume_used(mount: &str) -> Option<u64> {
+    const ATTR_VOL_SPACEUSED: u32 = 0x0080_0000;
+    const ATTR_VOL_INFO: u32 = 0x8000_0000;
+    let c = CString::new(mount).ok()?;
+    let list = AttrList {
+        bitmapcount: 5,
+        reserved: 0,
+        common: 0,
+        vol: ATTR_VOL_INFO | ATTR_VOL_SPACEUSED,
+        dir: 0,
+        file: 0,
+        fork: 0,
+    };
+    let mut buf = [0u8; 12];
+    let r = unsafe { getattrlist(c.as_ptr(), &list, buf.as_mut_ptr().cast(), buf.len(), 0) };
+    (r == 0 && u32_at(&buf, 0) == 12).then(|| u64_at(&buf, 4))
+}
+
+/// Полный доступ к диску есть, если читается база TCC. Запросов у пользователя это не вызывает.
+pub fn has_full_disk_access(home: &str) -> bool {
+    std::fs::File::open(Path::new(home).join("Library/Application Support/com.apple.TCC/TCC.db"))
+        .is_ok()
+}
+
+/// Каталоги, чтение которых без полного доступа вызывает системные запросы или отказ.
+pub fn protected_dirs(home: &str) -> Vec<String> {
+    [
+        "Desktop",
+        "Documents",
+        "Downloads",
+        "Pictures",
+        "Movies",
+        "Music",
+        ".Trash",
+        "Library/Containers",
+        "Library/Group Containers",
+        "Library/Daemon Containers",
+        "Library/Mobile Documents",
+        "Library/CloudStorage",
+        "Library/Mail",
+        "Library/Messages",
+        "Library/Safari",
+        "Library/Calendars",
+        "Library/Reminders",
+        "Library/HomeKit",
+        "Library/Photos",
+        "Library/Application Support/AddressBook",
+        "Library/Application Support/CallHistoryDB",
+        "Library/Application Support/MobileSync",
+        "Library/Application Support/com.apple.TCC",
+    ]
+    .iter()
+    .map(|p| format!("{home}/{p}"))
+    .collect()
+}
+
+/// Рабочие папки запущенных программ: путь и имя. Оболочки не считаем, они ничего не делают сами.
+pub fn working_dirs() -> Vec<(String, String)> {
+    let mut pids = vec![0i32; 8192];
+    let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), (pids.len() * 4) as i32) }.max(0);
+    pids.truncate(n as usize);
+    let text = |b: &[u8]| String::from_utf8_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(b.len())]).into_owned();
+    pids.into_iter()
+        .filter(|p| *p > 0 && *p != std::process::id() as i32)
+        .filter_map(|pid| unsafe {
+            let mut i: libc::proc_vnodepathinfo = std::mem::zeroed();
+            let size = size_of_val(&i) as i32;
+            if libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, (&raw mut i).cast(), size) != size {
+                return None;
+            }
+            let raw = std::slice::from_raw_parts((&raw const i.pvi_cdir.vip_path).cast::<u8>(), libc::PATH_MAX as usize);
+            let cwd = text(raw);
+            if cwd.len() < 2 {
+                return None;
+            }
+            let mut b = vec![0u8; 4096];
+            libc::proc_pidpath(pid, b.as_mut_ptr().cast(), b.len() as u32);
+            let exe = text(&b);
+            let name = exe.rsplit('/').next().unwrap_or("").to_string();
+            let shell = matches!(name.as_str(), "zsh" | "bash" | "fish" | "sh" | "login" | "tmux" | "git" | "");
+            // Claude Code запускается из файла, названного номером версии.
+            let name = if exe.contains("/claude/versions/") || exe.contains("/claude-code/") { "Claude Code".into() } else { name };
+            (!shell).then_some((cwd, name))
+        })
+        .collect()
+}

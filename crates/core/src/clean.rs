@@ -1,0 +1,204 @@
+//! Удаление. Каждый путь проверяется заново прямо перед действием.
+use crate::git;
+use crate::msg::Msg;
+use crate::junk::{Item, Kind, Level};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path};
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Outcome {
+    pub path: String,
+    pub size: u64,
+    pub error: Option<Msg>,
+    /// Где лежит в Корзине и номер файла, чтобы вернуть именно его.
+    #[serde(skip)]
+    pub back: Option<(String, u64)>,
+}
+
+/// Папки, которые нельзя удалить целиком ни при каких условиях.
+const KEEP: &[&str] = &[
+    "Applications", "Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures",
+    "Public", ".Trash", ".ssh", ".gnupg", ".config", ".local", ".cargo", ".rustup", ".cache",
+    ".aws", ".kube", ".claude", ".codex",
+];
+
+/// Можно ли вообще трогать этот путь.
+pub fn check_path(path: &str, home: &str) -> Result<(), Msg> {
+    let p = Path::new(path);
+    if !p.is_absolute() || p.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir)) {
+        return Err("err.path".into());
+    }
+    let rel = p.strip_prefix(home).map_err(|_| "err.outside_home")?;
+    let parts: Vec<&str> = rel.iter().filter_map(|c| c.to_str()).collect();
+    match parts.as_slice() {
+        [] => return Err("err.protected".into()),
+        [one] if KEEP.contains(one) => return Err("err.protected".into()),
+        ["Library", _] => return Err("err.protected".into()),
+        ["Library", "Keychains" | "Mobile Documents" | "CloudStorage" | "Photos", ..] => {
+            return Err("err.protected".into());
+        }
+        _ => {}
+    }
+    if parts.contains(&".git") {
+        return Err("err.inside_git".into());
+    }
+    // Ни один из родителей не должен быть ссылкой: иначе удалим не то, что показали.
+    let parent = p.parent().ok_or("err.path")?;
+    let real = parent.canonicalize().map_err(|_| "err.gone")?;
+    let real_home = Path::new(home).canonicalize().map_err(|e| Msg::os(e))?;
+    let expected = real_home.join(rel.parent().unwrap_or(Path::new("")));
+    if real != expected {
+        return Err("err.symlink".into());
+    }
+    Ok(())
+}
+
+/// Проверка находки перед удалением: тот же объект, и он всё ещё мусор.
+pub fn check_item(i: &Item, home: &str) -> Result<(), Msg> {
+    check_path(&i.path, home)?;
+    if i.level == Level::Blocked {
+        return Err(i.why.first().cloned().unwrap_or("err.protected".into()));
+    }
+    if let Some(app) = &i.busy {
+        return Err(Msg::new("err.running").with("name", app));
+    }
+    same_object(&i.path, i.ino)?;
+    let p = Path::new(&i.path);
+    let parent = p.parent().unwrap_or(p);
+    match i.kind {
+        Kind::Artifact => {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if git::has_tracked(&parent.to_string_lossy(), name) {
+                return Err("err.tracked".into());
+            }
+        }
+        Kind::Worktree => {
+            let w = git::inspect(&i.path);
+            if w.locked {
+                return Err("wt.locked".into());
+            }
+            if i.level == Level::Safe && !w.clean() {
+                return Err("err.changed".into());
+            }
+            // Обещали убрать только законченное, поэтому и это проверяем заново.
+            if i.done && !w.done() {
+                return Err("err.changed".into());
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub fn same_object(path: &str, ino: u64) -> Result<(), Msg> {
+    let m = std::fs::symlink_metadata(path).map_err(|_| "err.gone")?;
+    if m.ino() != ino {
+        return Err("err.replaced".into());
+    }
+    Ok(())
+}
+
+/// Переносит в Корзину средствами macOS: можно вернуть из Finder.
+pub fn trash(path: &str) -> Result<Option<(String, u64)>, Msg> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+    let ino = std::fs::symlink_metadata(path).map_err(|_| "err.gone")?.ino();
+    let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+    let mut to = None;
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, Some(&mut to))
+        .map_err(|e| Msg::os(e.localizedDescription()))?;
+    Ok(to.and_then(|u| u.path()).map(|p| (p.to_string(), ino)))
+}
+
+/// Возвращает из Корзины на прежнее место. Ничего не перезаписывает.
+pub fn restore(path: &str, back: &str, ino: u64) -> Result<(), Msg> {
+    match std::fs::symlink_metadata(back) {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Err("journal.no_access".into()),
+        Err(_) => return Err("journal.gone".into()),
+        Ok(m) if m.ino() != ino => return Err("journal.gone".into()),
+        Ok(_) => {}
+    }
+    if std::fs::symlink_metadata(path).is_ok() {
+        return Err("journal.taken".into());
+    }
+    let parent = Path::new(path).parent().ok_or("err.path")?;
+    std::fs::create_dir_all(parent).map_err(Msg::os)?;
+    // Обычный rename молча затёр бы пустую папку или файл, появившиеся в этот миг.
+    let c = |s: &str| std::ffi::CString::new(s).map_err(Msg::os);
+    let (from, to) = (c(back)?, c(path)?);
+    let ok = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0;
+    if ok { Ok(()) } else {
+        let e = std::io::Error::last_os_error();
+        Err(if e.kind() == std::io::ErrorKind::PermissionDenied { "journal.no_access".into() } else { Msg::os(e) })
+    }
+}
+
+/// Удаляет без возможности вернуть.
+pub fn erase(path: &str) -> Result<(), Msg> {
+    let m = std::fs::symlink_metadata(path).map_err(|e| Msg::os(e))?;
+    if !m.is_dir() {
+        return std::fs::remove_file(path).map_err(|e| Msg::os(e));
+    }
+    // Кеш модулей Go и некоторые другие лежат с правами только на чтение.
+    std::fs::remove_dir_all(path).or_else(|_| {
+        make_writable(Path::new(path));
+        std::fs::remove_dir_all(path).map_err(|e| Msg::os(e))
+    })
+}
+
+fn make_writable(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(m) = std::fs::symlink_metadata(dir) else { return };
+    if !m.is_dir() {
+        return;
+    }
+    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(m.mode() | 0o700));
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        make_writable(&e.path());
+    }
+}
+
+pub fn clean(items: &[Item], home: &str, forever: bool, mut step: impl FnMut(usize, &Outcome)) -> Vec<Outcome> {
+    let mut out: Vec<Outcome> = Vec::with_capacity(items.len());
+    for (n, i) in items.iter().enumerate() {
+        let inside = |o: &&Outcome| {
+            o.error.is_none() && Path::new(&i.path).starts_with(&o.path)
+        };
+        let mut back = None;
+        let error = if out.iter().find(inside).is_some() {
+            continue; // уже ушло вместе с родителем
+        } else {
+            check_item(i, home)
+                .and_then(|_| match (i.kind, forever) {
+                    // То, что в Корзине, можно только стереть, и только по явной команде.
+                    (Kind::Trash, false) => Err("err.in_trash".into()),
+                    // Несохранённую работу стираем только через Корзину, чтобы её можно было вернуть.
+                    (Kind::Worktree, true) if !git::inspect(&i.path).clean() => {
+                        Err("err.only_trash".into())
+                    }
+                    (_, true) => {
+                        let admin = (i.kind == Kind::Worktree)
+                            .then(|| git::worktree_admin(&i.path)).flatten();
+                        erase(&i.path)?;
+                        forget_worktree(admin);
+                        Ok(())
+                    }
+                    (_, false) => {
+                        back = trash(&i.path)?;
+                        Ok(())
+                    }
+                })
+                .err()
+        };
+        let o = Outcome { path: i.path.clone(), size: i.size, error, back };
+        step(n + 1, &o);
+        out.push(o);
+    }
+    out
+}
+
+/// Убирает запись о стёртом worktree из основного репозитория: ветка остаётся.
+fn forget_worktree(admin: Option<String>) {
+    let Some(repo) = admin.as_deref().and_then(|a| Path::new(a).ancestors().nth(2)) else { return };
+    let _ = git::git(&repo.to_string_lossy(), &["worktree", "prune"]);
+}

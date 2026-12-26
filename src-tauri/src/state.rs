@@ -1,0 +1,480 @@
+//! Состояние приложения и фоновая работа.
+use crate::{i18n, notify, programs, tidy, tray, update};
+use safer_core::grow::Rule;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, VecDeque};
+use safer_core::agents::{self, Agent};
+use safer_core::dupes::Group;
+use safer_core::engine::Engine;
+use safer_core::grow::{self, Growth};
+use safer_core::history::History;
+use safer_core::junk::{self, GitCache, Item, Level};
+use safer_core::{now, sys};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::*};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager};
+
+/// Особое правило отслеживаемой папки. Нет правила: действует общее.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub enum FolderRule {
+    Own(Rule),
+    Off,
+}
+/// Папка, о росте которой не сообщаем: навсегда (0) или до указанного времени.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Quiet {
+    pub path: String,
+    pub until: i64,
+}
+type Dirs = Vec<(String, u64)>;
+
+pub struct App {
+    pub home: String,
+    pub engine: Engine,
+    pub history: Mutex<History>,
+    pub git: GitCache,
+    /// Версия дерева, последние находки и время, когда они сделаны.
+    pub junk: Mutex<(u64, Vec<Item>, i64)>,
+    /// Размеры за последний час. Держим в памяти, чтобы не писать на диск каждые десять минут.
+    recent: Mutex<VecDeque<(i64, Dirs)>>,
+    pub full_access: AtomicBool,
+    pub cleaning: AtomicBool,
+    pub reclaim: AtomicU64,
+    /// Последний поиск дубликатов.
+    pub dupes: Mutex<Vec<Group>>,
+    pub dupes_stop: AtomicBool,
+    sampled: AtomicI64,
+}
+#[derive(Serialize, Default)]
+pub struct Changes {
+    /// Время точки сравнения. 0 — сравнивать пока не с чем.
+    since: i64,
+    before: Option<u64>,
+    now: u64,
+    grown: Vec<Growth>,
+    shrunk: Vec<Growth>,
+}
+pub type Shared = Arc<App>;
+
+const DAY: i64 = 86_400;
+/// Замер раз в 10 минут; в отладочной сборке период можно сократить для проверки.
+fn sample_every() -> i64 {
+    let quick = std::env::var("SPACE_SAFER_SAMPLE").ok().filter(|_| cfg!(debug_assertions));
+    quick.and_then(|v| v.parse().ok()).unwrap_or(600)
+}
+const DIRS_EVERY: i64 = 6 * 3600;
+
+impl App {
+    pub fn new(data: PathBuf) -> Result<App, Box<dyn std::error::Error>> {
+        std::fs::create_dir_all(&data)?;
+        let home = std::env::var("HOME")?;
+        // Корень можно сузить переменной: так приложение проверяется на тестовой папке.
+        let root = std::env::var("SPACE_SAFER_ROOT")
+            .unwrap_or_else(|_| safer_core::tree::DATA_VOLUME.to_string());
+        let full = sys::has_full_disk_access(&home);
+        let history = History::open(&data.join("history.db"))?;
+        let engine = Engine::new(&root, skip(&home, full), data.join("tree.bin"));
+        Ok(App {
+            home,
+            engine,
+            history: Mutex::new(history),
+            git: GitCache::default(),
+            junk: Mutex::new((u64::MAX, vec![], 0)),
+            recent: Default::default(),
+            full_access: AtomicBool::new(full),
+            cleaning: AtomicBool::new(false),
+            reclaim: AtomicU64::new(0),
+            dupes: Default::default(),
+            dupes_stop: AtomicBool::new(false),
+            sampled: AtomicI64::new(0),
+        })
+    }
+
+    pub fn setting(&self, key: &str, default: &str) -> String {
+        self.history.lock().unwrap().get(key).ok().flatten().unwrap_or_else(|| default.into())
+    }
+    pub fn json<T: serde::de::DeserializeOwned + Default>(&self, key: &str) -> T {
+        serde_json::from_str(&self.setting(key, "")).unwrap_or_default()
+    }
+    pub fn store(&self, key: &str, v: &impl Serialize) -> Result<(), safer_core::msg::Msg> {
+        use safer_core::msg::Msg;
+        let v = serde_json::to_string(v).map_err(Msg::os)?;
+        self.history.lock().unwrap().set(key, &v).map_err(Msg::os)
+    }
+    pub fn rule(&self) -> Rule {
+        self.json::<Rule>("rule").tidy()
+    }
+    pub fn folder_rules(&self) -> BTreeMap<String, FolderRule> {
+        self.json("folder_rules")
+    }
+    /// Действующие исключения: истёкшие паузы не возвращаются.
+    pub fn quiet(&self) -> Vec<Quiet> {
+        let mut v: Vec<Quiet> = self.json("quiet");
+        v.retain(|q| q.until == 0 || q.until > now());
+        v
+    }
+
+    pub fn disk(&self) -> sys::DiskSpace {
+        sys::disk_space(&self.engine.root).unwrap_or_default()
+    }
+
+    /// Занятое место, которого нет в дереве: другие тома macOS и то, что нам не показали.
+    pub fn outside(&self) -> Vec<(&'static str, u64)> {
+        let root = &self.engine.root;
+        let seen = self.engine.tree.read().unwrap().nodes.first().map_or(0, |n| n.size);
+        match sys::volume_used(root) {
+            Some(data) if root == safer_core::tree::DATA_VOLUME && seen > 0 => vec![
+                ("system", self.disk().used.saturating_sub(data)),
+                ("hidden", data.saturating_sub(seen)),
+            ],
+            _ => vec![],
+        }
+    }
+
+    /// Находки для текущего состояния дерева. Дорогая часть (git) кешируется.
+    /// Находки не старше `fresh` секунд годятся, даже если дерево с тех пор изменилось.
+    pub fn find_junk(&self, fresh: i64) -> Vec<Item> {
+        let epoch = self.engine.epoch.load(Acquire);
+        let ready = {
+            let j = self.junk.lock().unwrap();
+            (j.0 == epoch || (j.0 != u64::MAX && now() - j.2 < fresh)).then(|| j.1.clone())
+        };
+        let mut v = ready.unwrap_or_else(|| {
+            let mut v = junk::find(&self.engine.tree.read().unwrap(), &self.home, now());
+            junk::judge_worktrees(&mut v, &self.git, now());
+            programs::name_items(self, &mut v);
+            *self.junk.lock().unwrap() = (epoch, v.clone(), now());
+            v
+        });
+        // Программы открывают и закрывают чаще, чем меняется дерево, поэтому это не кешируем.
+        programs::mark_busy(&mut v);
+        self.reclaim.store(total(&v), Release);
+        v
+    }
+
+    pub fn agents(&self) -> Vec<Agent> {
+        let trees: Vec<(String, u64)> = {
+            let j = self.junk.lock().unwrap();
+            j.1.iter().filter(|i| i.kind == junk::Kind::Worktree).map(|i| (i.path.clone(), i.size)).collect()
+        };
+        agents::find(&self.engine.tree.read().unwrap(), &self.home, &trees)
+    }
+
+    /// Рост за последние `days` дней: время точки сравнения и папки.
+    pub fn growth(&self, days: i64, min: u64) -> (i64, Vec<Growth>) {
+        let base = self.history.lock().unwrap().dirs_at(now() - days * DAY).ok().flatten();
+        match base {
+            Some((ts, dirs)) => {
+                let t = self.engine.tree.read().unwrap();
+                (ts, grow::compare(&t, &dirs, &self.home, min, &[]))
+            }
+            None => (0, vec![]),
+        }
+    }
+
+    /// Что выросло и что уменьшилось с точки сравнения.
+    pub fn changes(&self, days: i64) -> Changes {
+        const MIN: u64 = 100_000_000;
+        let base = self.history.lock().unwrap().dirs_at(now() - days * DAY).ok().flatten();
+        // Точка, снятая пару часов назад, ещё не сравнение.
+        let Some((since, dirs)) = base.filter(|b| now() - b.0 > 20 * 3600) else { return Changes::default() };
+        let used = self.history.lock().unwrap().series("disk", since - 3600, 5000).unwrap_or_default();
+        let t = self.engine.tree.read().unwrap();
+        Changes {
+            since,
+            before: used.iter().min_by_key(|p| (p.ts - since).abs()).map(|p| p.value),
+            now: self.disk().used,
+            grown: grow::compare(&t, &dirs, &self.home, MIN, &[]),
+            shrunk: grow::shrunk(&t, &dirs, &self.home, MIN),
+        }
+    }
+
+    pub fn folder_size(&self, path: &str) -> Option<u64> {
+        let t = self.engine.tree.read().unwrap();
+        t.find(path).map(|i| t.nodes[i as usize].size)
+    }
+
+    fn sample(&self) {
+        let ts = now();
+        let disk = self.disk();
+        let sizes: Vec<(String, Option<u64>)> = {
+            let f = self.history.lock().unwrap().folders().unwrap_or_default();
+            let agents = self.agents().into_iter().map(|a| (format!("agent:{}", a.id), Some(a.size)));
+            f.into_iter().map(|p| { let s = self.folder_size(&p); (p, s) }).chain(agents).collect()
+        };
+        let h = self.history.lock().unwrap();
+        if disk.total > 0 {
+            let _ = h.record("disk", ts, disk.used);
+        }
+        for (p, s) in sizes {
+            if let Some(s) = s {
+                let _ = h.record(&p, ts, s);
+            }
+        }
+    }
+
+    fn remember_dirs(&self) {
+        let ts = now();
+        let last = self.history.lock().unwrap().last_dirs().ok().flatten().unwrap_or(0);
+        if ts - last < DIRS_EVERY {
+            return;
+        }
+        // Размеры собираем до блокировки истории: big_dirs сам её читает.
+        let dirs = self.big_dirs();
+        let _ = self.history.lock().unwrap().record_dirs(ts, &dirs);
+    }
+
+    fn big_dirs(&self) -> Dirs {
+        let also: Vec<String> = self.quiet().into_iter().map(|q| q.path).collect();
+        grow::snapshot(&self.engine.tree.read().unwrap(), &also)
+    }
+
+    /// С чем сравнивать рост по общему правилу.
+    fn baseline(&self, rule: &Rule, ts: i64) -> Option<(i64, Dirs)> {
+        if rule.hours > 1 {
+            return self.history.lock().unwrap().dirs_at(ts - rule.hours * 3600).ok().flatten();
+        }
+        let mut r = self.recent.lock().unwrap();
+        while r.front().is_some_and(|x| x.0 < ts - 3900) {
+            r.pop_front();
+        }
+        let base = r.front().cloned();
+        r.push_back((ts, self.big_dirs()));
+        base
+    }
+
+    /// Ищет резкий рост и сообщает о каждом случае один раз.
+    fn warn(&self, app: &AppHandle) {
+        let ts = now();
+        let rule = self.rule();
+        let rules = self.folder_rules();
+        let mut quiet: Vec<String> = self.quiet().into_iter().map(|q| q.path).collect();
+        let hushed = |p: &str| quiet.iter().any(|q| p == q || p.starts_with(&format!("{q}/")));
+        let folders: Vec<String> = self.history.lock().unwrap().folders().unwrap_or_default();
+        // Период нужен, чтобы не повторяться раньше времени.
+        let mut found: Vec<(i64, Growth, Rule)> = Vec::new();
+        for p in folders {
+            let r = match rules.get(&p) {
+                Some(FolderRule::Off) => continue,
+                Some(FolderRule::Own(r)) => r.clone().tidy(),
+                None => rule.clone(),
+            };
+            if hushed(&p) {
+                continue;
+            }
+            let first = self.history.lock().unwrap().series(&p, ts - r.hours * 3600, 1000).ok();
+            let (Some(first), Some(size)) = (first.and_then(|s| s.first().cloned()), self.folder_size(&p)) else {
+                continue;
+            };
+            if r.fires(first.value, size) {
+                let g = Growth { path: p, before: first.value, now: size, repo: false, causes: vec![] };
+                found.push((first.ts, g, r));
+            }
+        }
+        // У папок со своим правилом общее не действует.
+        quiet.extend(rules.into_keys());
+        if let Some((base, dirs)) = self.baseline(&rule, ts) {
+            let t = self.engine.tree.read().unwrap();
+            for g in grow::compare(&t, &dirs, &self.home, rule.least(), &quiet) {
+                if rule.fires(g.before, g.now) {
+                    // Общее сравнение знает причины роста, поэтому оно полезнее.
+                    found.retain(|f| f.1.path != g.path);
+                    found.push((base, g, rule.clone()));
+                }
+            }
+        }
+        for a in self.agents() {
+            let key = format!("agent:{}", a.id);
+            let hushed = quiet.iter().any(|q| a.path == *q || a.path.starts_with(&format!("{q}/")));
+            // Если уже названа папка внутри агента, повторять то же про него целиком незачем.
+            if hushed || found.iter().any(|f| f.1.path.starts_with(&a.path) || a.path == f.1.path) {
+                continue;
+            }
+            let first = self.history.lock().unwrap().series(&key, ts - rule.hours * 3600, 1000).ok();
+            let Some(first) = first.and_then(|s| s.first().cloned()) else { continue };
+            if rule.fires(first.value, a.size) {
+                let g = Growth { path: a.path, before: first.value, now: a.size, repo: false, causes: vec![] };
+                found.push((first.ts, g, rule.clone()));
+            }
+        }
+        let mut any = false;
+        for (since, g, rule) in found {
+            let h = self.history.lock().unwrap();
+            let step = (g.now - g.before) / 2;
+            let told = h.last_alert(&g.path).ok().flatten();
+            let pause = (rule.hours * 3600).max(DAY);
+            if told.is_some_and(|(at, size)| ts - at < pause && g.now < size + step.max(rule.least())) {
+                continue;
+            }
+            let json = serde_json::json!({ "since": since, "growth": g }).to_string();
+            let _ = h.add_alert(ts, &g.path, g.before, g.now, &json);
+            drop(h);
+            any = true;
+            if self.setting("notify", "1") == "1" {
+                let (title, body) = growth_text(&g, ts - since);
+                notify::show(&format!("grow:{}", g.path), &title, &body);
+            }
+        }
+        if any {
+            let _ = app.emit("alerts", ());
+        }
+        let d = self.disk();
+        let low = d.total > 0 && d.free < (d.total / 20).min(20_000_000_000);
+        let said: i64 = self.setting("low_said", "0").parse().unwrap_or(0);
+        if low && ts - said > DAY && self.setting("notify", "1") == "1" {
+            let _ = self.history.lock().unwrap().set("low_said", &ts.to_string());
+            let title = i18n::t("notify.low_title", &[]);
+            let body = i18n::t(
+                "notify.low_body",
+                &[("free", &i18n::size(d.free)), ("junk", &i18n::size(self.reclaim.load(Acquire)))],
+            );
+            notify::show("low", &title, &body);
+        }
+    }
+}
+
+fn skip(home: &str, full: bool) -> HashSet<String> {
+    if full { HashSet::new() } else { sys::protected_dirs(home).into_iter().collect() }
+}
+
+/// Сумма отмеченного без двойного счёта вложенных папок.
+fn total(v: &[Item]) -> u64 {
+    let safe: Vec<&Item> = v.iter().filter(|i| i.picked && i.level == Level::Safe).collect();
+    let paths: HashSet<&str> = safe.iter().map(|i| i.path.as_str()).collect();
+    safe.iter()
+        .filter(|i| {
+            let mut p = i.path.as_str();
+            while let Some(c) = p.rfind('/') {
+                p = &p[..c];
+                if paths.contains(p) {
+                    return false;
+                }
+            }
+            true
+        })
+        .map(|i| i.size)
+        .sum()
+}
+
+pub fn growth_text(g: &Growth, secs: i64) -> (String, String) {
+    let name = g.path.rsplit('/').next().unwrap_or(&g.path);
+    let hours = (secs / 3600).max(1);
+    let period = if (20..=30).contains(&hours) {
+        i18n::t("period.day", &[])
+    } else {
+        i18n::t("period.hours", &[("n", &hours.to_string())])
+    };
+    let title = i18n::t("notify.grow_title", &[("name", name)]);
+    let mut body = i18n::t(
+        "notify.grow_body",
+        &[("before", &i18n::size(g.before)), ("now", &i18n::size(g.now)), ("period", &period)],
+    );
+    if let Some(c) = g.causes.first() {
+        let mut what = c.name.clone();
+        if let Some(k) = c.kind {
+            what = format!("{what} ({})", i18n::t(&format!("kind.{k}"), &[]));
+        }
+        body.push(' ');
+        body.push_str(&i18n::t("notify.cause", &[("what", &what), ("size", &i18n::size(c.size))]));
+    }
+    (title, body)
+}
+
+/// Полный скан с показом хода работы.
+pub fn rescan(app: &AppHandle, s: &Shared) {
+    if s.engine.scanning.load(Acquire) {
+        return;
+    }
+    let (a, w) = (app.clone(), s.clone());
+    let live = Arc::new(AtomicBool::new(true));
+    let on = live.clone();
+    std::thread::spawn(move || {
+        while on.load(Acquire) {
+            let p = w.engine.progress.read().unwrap().clone();
+            let _ = a.emit("progress", (p.files.load(Relaxed), p.bytes.load(Relaxed)));
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    });
+    let _ = app.emit("scan", true);
+    sys::yield_disk(false);
+    s.engine.full_scan();
+    sys::yield_disk(true);
+    unsafe { libmimalloc_sys::mi_collect(true) };
+    live.store(false, Release);
+    let _ = app.emit("scan", false);
+    let _ = app.emit("changed", ());
+}
+
+pub fn run(app: AppHandle, s: Shared) {
+    let full = s.full_access.load(Acquire);
+    let same = s.setting("full_access", "") == (full as u8).to_string();
+    if !same {
+        // Набор видимых папок другой: старые размеры сравнивать не с чем.
+        let h = s.history.lock().unwrap();
+        let _ = h.forget_dirs();
+        let _ = h.set("full_access", &(full as u8).to_string());
+    }
+    s.sample();
+    tray::update(&app, &s);
+    if !(same && s.engine.restore()) {
+        rescan(&app, &s);
+    }
+    let _ = app.emit("changed", ());
+    sys::yield_disk(true);
+    let mut seen = Instant::now();
+    let mut checked = Instant::now();
+    let mut heard = Instant::now();
+    let mut samples = 0u32;
+    loop {
+        let window = app.get_webview_window("main").filter(|w| w.is_visible().unwrap_or(false));
+        let helper = app.get_webview_window("helper").is_some();
+        // Диск читаем, только когда на результат кто-то смотрит. Без окна изменения копятся в памяти
+        // до очередного замера, и папка, которая менялась сто раз, читается один раз.
+        let every = window.as_ref().map(|w| if w.is_focused().unwrap_or(false) { 3 } else { 30 });
+        if every.is_some_and(|n| seen.elapsed() >= Duration::from_secs(n)) {
+            seen = Instant::now();
+            if !s.cleaning.load(Acquire) && s.engine.catch_up(1800) > 0 {
+                let _ = app.emit("changed", ());
+            }
+        } else if heard.elapsed() >= Duration::from_secs(20) {
+            heard = Instant::now();
+            s.engine.collect();
+        }
+        if !s.full_access.load(Acquire) && checked.elapsed() > Duration::from_secs(5) && (window.is_some() || helper) {
+            checked = Instant::now();
+            if sys::has_full_disk_access(&s.home) {
+                s.full_access.store(true, Release);
+                s.engine.set_skip(HashSet::new());
+                let h = s.history.lock().unwrap();
+                let _ = h.forget_dirs();
+                let _ = h.set("full_access", "1");
+                drop(h);
+                s.recent.lock().unwrap().clear();
+                rescan(&app, &s);
+            }
+        }
+        if s.engine.ready() && now() - s.sampled.load(Acquire) >= sample_every() {
+            s.sampled.store(now(), Release);
+            if !s.cleaning.load(Acquire) {
+                s.engine.catch_up(6 * 3600);
+            }
+            // Поиск мусора спрашивает git о каждом worktree, поэтому в фоне он идёт раз в час.
+            if samples % 6 == 0 {
+                s.find_junk(0);
+                tidy::run(&app, &s);
+                update::daily(&app, &s);
+            }
+            samples += 1;
+            s.sample();
+            s.warn(&app);
+            s.remember_dirs();
+            let _ = s.engine.save_if_older(DAY);
+            tray::update(&app, &s);
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}

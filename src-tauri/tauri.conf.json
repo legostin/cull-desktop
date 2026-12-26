@@ -1,0 +1,31 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Space Safer",
+  "version": "0.1.0",
+  "identifier": "app.spacesafer.desktop",
+  "build": {
+    "beforeDevCommand": "pnpm dev:ui",
+    "devUrl": "http://localhost:5179",
+    "beforeBuildCommand": "pnpm build:ui",
+    "frontendDist": "../ui/dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"],
+    "category": "Utility",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns"],
+    "macOS": { "minimumSystemVersion": "13.0", "signingIdentity": "-" }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY1MjQ3NEQ3NTMwRTM2ODIKUldTQ05nNVQxM1FrWlhNU1MyQ29QYi9pazVBV1RTWlBjbGhhVGlpUlJtdy9Tdi9jZ0VYN1hOeEgK",
+      "endpoints": ["https://github.com/legostin/space-safer/releases/latest/download/latest.json"]
+    }
+  }
+}

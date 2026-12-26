@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Space Safer: чем занят Mac и что можно удалить</title>
+<meta name="description" content="Небольшое приложение для macOS: показывает карту диска, объясняет каждую находку и предупреждает, когда папка резко выросла.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Space Safer: чем занят Mac и что можно удалить">
+<meta property="og:description" content="Небольшое приложение для macOS: показывает карту диска, объясняет каждую находку и предупреждает, когда папка резко выросла.">
+
+<link rel="icon" href="../icon.png">
+<script>
+try {
+  var saved = localStorage.getItem("lang");
+  if (saved === "en") location.replace("../" + location.hash);
+} catch (e) {}
+</script>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<div class="top">
+  <header class="wide">
+    <a class="logo" href="#top"><img src="../icon.png" alt="" width="36" height="36">Space Safer</a>
+    <nav><a href="#findings">Находки</a><a href="#growth">Рост папок</a><a href="#developers">Разработчикам</a><a href="#rules">Правила удаления</a></nav>
+    <a class="lang" href="../" hreflang="en" lang="en" data-lang="en">English</a>
+  </header>
+  <main id="top" class="hero wide">
+    <section class="say">
+      <h1>Чем занят ваш Mac и что из этого можно удалить</h1>
+      <div><p>Space Safer рисует карту диска, объясняет каждую находку и предупреждает, когда папка резко выросла.</p><span class="get off">Скоро можно будет скачать</span><p class="req">macOS 13 и новее, Apple silicon</p></div>
+    </section>
+    <section class="demo" aria-label="Карта диска на вымышленных данных">
+      <div id="map"></div>
+      <div class="tell">
+        <div><p id="tell" aria-live="polite">Оранжевое можно удалить, бледное стоит проверить. Нажмите на блок, чтобы узнать почему.</p><p class="sample">Все папки и размеры на странице вымышлены</p></div>
+        <button id="clean" type="button"></button>
+      </div>
+    </section>
+  </main>
+</div>
+
+<section id="findings" class="band">
+  <div class="wide">
+    <div class="head"><h2>У каждой находки написано, что это и что будет без неё</h2><p>Безопасное уже отмечено. Всё, что может оказаться единственной копией, ждёт вашего решения.</p></div>
+    <div class="finds">
+      <div class="find"><h3>render-engine/target</h3><p>Результаты сборки проекта, который не трогали две недели</p><p class="then">Вернутся при следующей сборке</p><span class="tag safe">Можно удалить</span><b>31,2 ГБ</b></div>
+      <div class="find"><h3>shop-app/node_modules</h3><p>Библиотеки проекта</p><p class="then">Вернутся после установки пакетов</p><span class="tag safe">Можно удалить</span><b>18,4 ГБ</b></div>
+      <div class="find"><h3>Ollama</h3><p>Скачанные модели ИИ</p><p class="then">Долго скачивать заново</p><span class="tag review">Проверьте</span><b>19 ГБ</b></div>
+      <div class="find"><h3>iPhone</h3><p>Резервная копия устройства</p><p class="then">Возможно, это единственная копия данных</p><span class="tag review">Проверьте</span><b>11,3 ГБ</b></div>
+      <div class="find"><h3>atlas → hotfix</h3><p>Git worktree, заблокирован в git</p><p class="then">Отметить нельзя, пока вы его не разблокируете</p><span class="tag blocked">Заблокировано</span><b>2,4 ГБ</b></div>
+    </div>
+    <p class="also">Ещё находит кеши программ и менеджеров пакетов, журналы, старые установщики в Загрузках, архивы Xcode и большие файлы, которые не менялись 90 дней.</p>
+  </div>
+</section>
+
+<section id="growth" class="band sky">
+  <div class="wide">
+    <div class="head"><h2>О резком росте вы узнаете в тот же день</h2><p>Space Safer назовёт папку и то, что внутри неё выросло. По умолчанию он сообщает о росте от 5 ГБ и 20% за сутки. Пороги можно поменять, для папки задать своё правило или отключить уведомления.</p></div>
+    <figure>
+      <div class="plot" role="img" aria-label="Размер папки projects за неделю: шесть дней около 2 ГБ, в воскресенье 60 ГБ">
+        <svg viewBox="0 0 700 100" preserveAspectRatio="none" aria-hidden="true">
+          <path class="area" d="M0 96.5 L560 96 C600 95 615 90 632 62 S670 8 700 6 V100 H0Z"/>
+          <path class="line" d="M0 96.5 L560 96 C600 95 615 90 632 62 S670 8 700 6"/>
+        </svg>
+        <b class="a">2,1 ГБ</b><b class="b">60 ГБ</b>
+        <div class="note"><img src="../icon.png" alt="" width="40" height="40"><div><p><b>«projects» быстро растёт</b><time>сейчас</time></p><p>С 2,1 ГБ до 60 ГБ за день. Больше всего render-engine/target: +48 ГБ.</p></div></div>
+      </div>
+      <div class="days" aria-hidden="true"><span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span></div>
+    </figure>
+  </div>
+</section>
+
+<section id="developers" class="band">
+  <div class="wide">
+    <h2>Понимает репозитории и ИИ-агентов</h2>
+    <div class="two">
+      <div><h3>Git worktrees</h3><p>Worktree считается законченным, если всё закоммичено и влито, в том числе через squash, он не менялся больше 3 дней и внутри не работает программа. Законченные уходят в Корзину одной кнопкой. Ветки остаются.</p>
+        <ul class="trees"><li class="over"><div><b>feature-login</b><p>Всё влито в main</p></div><span>Закончен</span><b>6,8 ГБ</b></li><li class=""><div><b>new-parser</b><p>Незакоммиченных файлов: 3</p></div><span>Есть работа</span><b>4,1 ГБ</b></li><li class=""><div><b>spike-gpu</b><p>Коммитов только на этом Mac: 2</p></div><span>Есть работа</span><b>3,2 ГБ</b></li></ul>
+      </div>
+      <div><h3>ИИ-агенты</h3><p>Видно, сколько занимают Claude Code, Codex, Cursor и другие, а для Claude Code — ещё и сессии каждого проекта. История сессий — ваши данные, поэтому сама она для очистки никогда не отмечается.</p>
+        <div class="agent"><p><b>Claude</b><b>41 ГБ</b></p>
+          <div class="bar" style="width:100%"><i class="p0" style="flex-grow:17"></i><i class="p1" style="flex-grow:12"></i><i class="p2" style="flex-grow:9"></i><i class="p3" style="flex-grow:3"></i></div>
+          <ul><li><i class="p0"></i>Виртуальная машина <b>17 ГБ</b></li><li><i class="p1"></i>Worktrees <b>12 ГБ</b></li><li><i class="p2"></i>История сессий <b>9 ГБ</b></li><li><i class="p3"></i>Остальное <b>3 ГБ</b></li></ul></div><div class="agent"><p><b>Codex</b><b>14 ГБ</b></p>
+          <div class="bar" style="width:34.146341463414636%"><i class="p0" style="flex-grow:8"></i><i class="p1" style="flex-grow:4"></i><i class="p2" style="flex-grow:2"></i></div>
+          <ul><li><i class="p0"></i>История сессий <b>8 ГБ</b></li><li><i class="p1"></i>Worktrees <b>4 ГБ</b></li><li><i class="p2"></i>Остальное <b>2 ГБ</b></li></ul></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band soft">
+  <div class="wide">
+    <h2>Что ещё умеет</h2>
+    <div class="more"><div><h3>Удаляет приложения вместе с остатками</h3><p>Остатки ищет по точному идентификатору. Документы и настройки приложения остаются, если вы их не отметите.</p></div><div><h3>Находит дубликаты</h3><p>Сравнивает содержимое файлов от 10 МБ в личных папках. Одна копия всегда остаётся.</p></div><div><h3>Выгружает большие файлы в iCloud</h3><p>Оригинал уходит в Корзину, только когда macOS подтвердит, что отправлены все файлы.</p></div><div><h3>Убирает по расписанию</h3><p>Раз в сутки, только кеши, журналы и результаты сборки, и только в Корзину. Выключено, пока вы не включите.</p></div><div><h3>Сравнивает и прогнозирует</h3><p>Что выросло и уменьшилось за день, неделю или месяц и когда при таком темпе закончится место.</p></div><div><h3>Держит место на виду</h3><p>Свободное место в строке меню и графики папок, за которыми вы решили следить.</p></div></div>
+  </div>
+</section>
+
+<section id="rules" class="band navy">
+  <div class="wide">
+    <h2>Чего он не сделает</h2>
+    <div class="rules"><div><h3>Не выйдет за домашнюю папку</h3><p>Исключение одно: приложения из папки «Программы», и только в Корзину.</p></div><div><h3>Не поверит старому сканированию</h3><p>Перед удалением проверит всё ещё раз: тот ли это объект, не хранится ли он в git, не появилась ли новая работа.</p></div><div><h3>Не сотрёт несохранённую работу</h3><p>Worktree с незакоммиченными изменениями можно отправить только в Корзину, но не удалить навсегда.</p></div><div><h3>Не перезапишет при возврате</h3><p>Журнал очисток возвращает удалённое из Корзины. Если на прежнем месте уже лежит другое, оно останется нетронутым.</p></div></div>
+    <p class="note2">Обычный путь — Корзина. Удаление навсегда вынесено в отдельную кнопку со своим предупреждением, и вернуть удалённое так уже нельзя.</p>
+  </div>
+</section>
+
+<section id="download" class="band last">
+  <div class="wide">
+    <h2>После первого сканирования читает только изменения</h2>
+    <dl><div><dt>22 с</dt><dd>первое сканирование 4,6 млн файлов на Mac разработчика</dd></div><div><dt>10 мин</dt><dd>между проверками изменённых папок, пока окно закрыто</dd></div><div><dt>13</dt><dd>языков интерфейса</dd></div></dl>
+    <div class="fin"><p>Целиком диск перечитывается раз в неделю или если macOS потеряла список изменений. Чтобы видеть всё, нужен полный доступ к диску: без него macOS скрывает Документы, Загрузки, Фото и данные части программ. Результаты сканирования остаются на вашем Mac: телеметрии в приложении нет.</p><div><span class="get off">Скоро можно будет скачать</span><p class="req">macOS 13 и новее, Apple silicon</p></div></div>
+  </div>
+</section>
+
+<footer class="wide"><p>Space Safer. Сделано на Rust и Tauri.</p><a href="../" lang="en" data-lang="en">English</a></footer>
+<script>window.T = {"map":{"label":"Карта диска на вымышленных данных","hint":"Оранжевое можно удалить, бледное стоит проверить. Нажмите на блок, чтобы узнать почему.","sample":"Все папки и размеры на странице вымышлены","clean":"Очистить {n}","done":"В Корзине {n}","doneHint":"Место освободится, когда вы её очистите. До этого всё можно вернуть.","back":"Вернуть","small":"Мелкие файлы"},"tiles":{"deps":["Библиотеки проекта shop-app.","Вернутся после установки пакетов."],"target":["Результаты сборки проекта render-engine.","Вернутся при следующей сборке."],"derived":["Результаты сборки и индекс Xcode для Atlas.","Вернутся при следующей сборке."],"caches":["Временные файлы ваших программ.","Программы создадут их заново."],"backup":["Резервная копия iPhone или iPad.","Возможно, единственная копия данных устройства."],"models":["Модели ИИ, скачанные через Ollama.","Долго скачивать заново."],"tree":["Отдельная рабочая копия репозитория.","Незакоммиченных файлов: 3."]},"level":{"safe":"Можно удалить","review":"Проверьте","blocked":"Заблокировано"},"gb":"ГБ","dec":","}</script>
+<script src="../app.js"></script>
+</body>
+</html>

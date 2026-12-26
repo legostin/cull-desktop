@@ -1,0 +1,27 @@
+//! Ядро Space Safer: сканер, дерево диска, поиск мусора, очистка, история.
+pub mod agents;
+pub mod apps;
+pub mod auto;
+pub mod clean;
+pub mod cloud;
+pub mod dupes;
+pub mod engine;
+pub mod gdrive;
+pub mod git;
+pub mod grow;
+pub mod history;
+pub mod junk;
+pub mod kind;
+pub mod layout;
+pub mod msg;
+pub mod scan;
+pub mod sys;
+pub mod tree;
+pub mod watch;
+
+pub fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}

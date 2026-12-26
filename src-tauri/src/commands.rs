@@ -1,0 +1,650 @@
+//! Что умеет окно. Тяжёлое уходит в отдельные потоки, чтобы интерфейс не ждал.
+use crate::state::{self, FolderRule, Quiet, Shared};
+use crate::{google, helper, i18n, notify, offload, programs, tidy, tray, update};
+use safer_core::auto::Auto;
+use safer_core::clean::{self, Outcome};
+use safer_core::dupes::{self as same, Group};
+use safer_core::grow::{Growth, Rule};
+use safer_core::history::{Forecast, Point, Removed, forecast};
+use safer_core::junk::{self, Item, Level};
+use safer_core::kind::{self, Repo, Share};
+use safer_core::layout::{self, Rect};
+use safer_core::msg::Msg;
+use safer_core::tree::F_DENIED;
+use safer_core::{now, sys};
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering::*;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_autostart::ManagerExt;
+
+async fn heavy<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, Msg> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(Msg::os)
+}
+
+#[derive(Serialize)]
+pub struct Status {
+    disk: sys::DiskSpace,
+    files: u32,
+    outside: Vec<(&'static str, u64)>,
+    scanned_at: i64,
+    scanning: bool,
+    ready: bool,
+    full_access: bool,
+    home: String,
+    reclaim: u64,
+    forecast: Forecast,
+}
+
+#[tauri::command]
+pub async fn status(s: State<'_, Shared>) -> Result<Status, Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        s.find_junk(60);
+        let files = s.engine.tree.read().unwrap().nodes.first().map_or(0, |n| n.files);
+        let disk = s.disk();
+        let pts = s.history.lock().unwrap().series("disk", now() - 14 * 86_400, 500).unwrap_or_default();
+        Status {
+            disk,
+            files,
+            outside: s.outside(),
+            scanned_at: s.engine.scanned_at.load(Acquire),
+            scanning: s.engine.scanning.load(Acquire),
+            ready: s.engine.ready(),
+            full_access: s.full_access.load(Acquire),
+            home: s.home.clone(),
+            reclaim: s.reclaim.load(Acquire),
+            forecast: forecast(&pts, disk.free),
+        }
+    })
+    .await
+}
+
+#[derive(Serialize)]
+pub struct Map {
+    path: String,
+    size: u64,
+    rects: Vec<Rect>,
+    outside: Vec<(&'static str, u64)>,
+}
+
+#[tauri::command]
+pub async fn treemap(s: State<'_, Shared>, path: String, w: f32, h: f32) -> Result<Map, Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        let outside = s.outside();
+        let found = s.junk.lock().unwrap().1.clone();
+        let t = s.engine.tree.read().unwrap();
+        // Папку могли удалить, пока на неё смотрели: показываем ближайшую живую.
+        let mut p = path.as_str();
+        let id = loop {
+            if let Some(i) = t.find(p).filter(|&i| t.nodes[i as usize].is_dir()) {
+                break i;
+            }
+            match p.rfind('/') {
+                Some(c) if c > 0 => p = &p[..c],
+                _ if t.nodes.is_empty() => return Err(Msg::new("err.not_ready")),
+                _ => break 0,
+            }
+        };
+        let marks: HashMap<u32, u8> = found
+            .iter()
+            .filter(|i| i.level != Level::Blocked)
+            .filter_map(|i| t.find(&i.path).map(|n| (n, if i.level == Level::Safe { 2 } else { 1 })))
+            .collect();
+        let outside = if id == 0 { outside } else { vec![] };
+        Ok(Map {
+            path: t.path(id),
+            size: t.nodes[id as usize].size + outside.iter().map(|o| o.1).sum::<u64>(),
+            rects: layout::treemap(&t, id, w.clamp(50.0, 8000.0), h.clamp(50.0, 8000.0), &marks, &outside),
+            outside,
+        })
+    })
+    .await?
+}
+
+#[derive(Serialize)]
+pub struct Child {
+    name: String,
+    size: u64,
+    files: u32,
+    mtime: u32,
+    dir: bool,
+    denied: bool,
+}
+#[derive(Serialize)]
+pub struct Inside {
+    kinds: Vec<Share>,
+    children: Vec<Child>,
+}
+
+#[tauri::command]
+pub async fn inside(s: State<'_, Shared>, path: String) -> Result<Inside, Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        let t = s.engine.tree.read().unwrap();
+        let id = t.find(&path).ok_or(Msg::new("err.gone"))?;
+        let mut children: Vec<Child> = t
+            .children(id)
+            .map(|c| {
+                let n = &t.nodes[c as usize];
+                Child {
+                    name: t.name(c).into(),
+                    size: n.size,
+                    files: n.files,
+                    mtime: n.mtime,
+                    dir: n.is_dir(),
+                    denied: n.has(F_DENIED),
+                }
+            })
+            .collect();
+        children.sort_by_key(|c| std::cmp::Reverse(c.size));
+        children.truncate(200);
+        Ok(Inside { kinds: kind::breakdown(&t, id), children })
+    })
+    .await?
+}
+
+/// Папки, которые прочитать не удалось: сначала папки пользователя.
+#[tauri::command]
+pub async fn denied(s: State<'_, Shared>) -> Result<Vec<String>, Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        let t = s.engine.tree.read().unwrap();
+        let mut v = Vec::new();
+        let mut stack = vec![0u32];
+        while let Some(i) = stack.pop() {
+            if t.nodes.get(i as usize).is_none() {
+                break;
+            }
+            if t.nodes[i as usize].has(F_DENIED) {
+                v.push(t.path(i));
+            } else {
+                stack.extend(t.children(i).filter(|&c| t.nodes[c as usize].is_dir()));
+            }
+        }
+        v.sort_by_key(|p| (!p.starts_with(&s.home), p.matches('/').count(), p.clone()));
+        v.truncate(60);
+        v
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn junk(s: State<'_, Shared>) -> Result<Vec<Item>, Msg> {
+    let s = s.inner().clone();
+    heavy(move || s.find_junk(10)).await
+}
+
+#[tauri::command]
+pub async fn big_files(s: State<'_, Shared>) -> Result<Vec<Item>, Msg> {
+    let s = s.inner().clone();
+    heavy(move || junk::big_files(&s.engine.tree.read().unwrap(), &s.home, now(), 500_000_000, 90)).await
+}
+
+/// Удаляет только то, что само приложение нашло и показало.
+#[tauri::command]
+pub async fn clean(app: AppHandle, s: State<'_, Shared>, paths: Vec<String>, forever: bool) -> Result<Vec<Outcome>, Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        if s.cleaning.swap(true, AcqRel) {
+            return Err(Msg::new("err.busy"));
+        }
+        let want: HashSet<&str> = paths.iter().map(String::as_str).collect();
+        let mut items: Vec<Item> =
+            s.junk.lock().unwrap().1.iter().filter(|i| want.contains(i.path.as_str())).cloned().collect();
+        programs::mark_busy(&mut items);
+        // Сначала внешние папки: вложенные уйдут вместе с ними.
+        items.sort_by_key(|i| i.path.len());
+        let n = items.len();
+        let out = clean::clean(&items, &s.home, forever, |i, o| {
+            let _ = app.emit("cleaning", (i, n, o.path.clone()));
+        });
+        let gone: Vec<String> = out.iter().filter(|o| o.error.is_none()).map(|o| o.path.clone()).collect();
+        s.engine.removed(&gone);
+        tidy::log(&s, "clean", &out);
+        s.cleaning.store(false, Release);
+        s.find_junk(0);
+        tray::update(&app, &s);
+        let _ = app.emit("changed", ());
+        Ok(out)
+    })
+    .await?
+}
+
+/// Удаление с карты: любая папка пользователя, но только в Корзину.
+#[tauri::command]
+pub async fn trash_path(app: AppHandle, s: State<'_, Shared>, path: String) -> Result<(), Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        clean::check_path(&path, &s.home)?;
+        let (ino, size) = {
+            let t = s.engine.tree.read().unwrap();
+            let id = t.find(&path).ok_or(Msg::new("err.gone"))?;
+            (t.nodes[id as usize].ino, t.nodes[id as usize].size)
+        };
+        clean::same_object(&path, ino)?;
+        let back = clean::trash(&path)?;
+        tidy::log(&s, "map", &[Outcome { path: path.clone(), size, error: None, back }]);
+        s.engine.removed(&[path]);
+        let _ = app.emit("changed", ());
+        Ok(())
+    })
+    .await?
+}
+
+#[derive(Serialize)]
+pub struct AgentRow {
+    #[serde(flatten)]
+    agent: safer_core::agents::Agent,
+    day_ago: Option<u64>,
+    points: Vec<Point>,
+}
+
+#[tauri::command]
+pub async fn agents(s: State<'_, Shared>) -> Result<Vec<AgentRow>, Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        s.find_junk(60);
+        let list = s.agents();
+        let h = s.history.lock().unwrap();
+        list.into_iter()
+            .map(|agent| {
+                let key = format!("agent:{}", agent.id);
+                let get = |days: i64, max| h.series(&key, now() - days * 86_400, max).unwrap_or_default();
+                AgentRow { day_ago: get(1, 1000).first().map(|p| p.value), points: get(30, 200), agent }
+            })
+            .collect()
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apps(s: State<'_, Shared>) -> Result<Vec<programs::Row>, Msg> {
+    let s = s.inner().clone();
+    heavy(move || programs::list(&s)).await
+}
+
+#[tauri::command]
+pub async fn app_pieces(s: State<'_, Shared>, path: String) -> Result<Vec<safer_core::apps::Piece>, Msg> {
+    let s = s.inner().clone();
+    heavy(move || programs::pieces(&s, &path)).await?
+}
+
+#[tauri::command]
+pub async fn uninstall(app: AppHandle, s: State<'_, Shared>, path: String, also: Vec<String>) -> Result<Vec<Outcome>, Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        let out = programs::uninstall(&s, &path, &also)?;
+        let _ = app.emit("changed", ());
+        Ok(out)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn cloud_places(s: State<'_, Shared>) -> Result<Vec<safer_core::cloud::Place>, Msg> {
+    let s = s.inner().clone();
+    heavy(move || offload::places(&s)).await
+}
+
+#[tauri::command]
+pub async fn cloud_send(app: AppHandle, s: State<'_, Shared>, path: String, place: String) -> Result<safer_core::cloud::Moved, Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        let out = offload::run(&app, &s, &path, &place, |p| {
+            let _ = app.emit("offload", p.clone());
+        });
+        let _ = app.emit("changed", ());
+        out
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn google_link() -> Result<google::Link, Msg> {
+    heavy(google::link).await
+}
+
+#[tauri::command]
+pub async fn google_key(path: String) -> Result<(), Msg> {
+    heavy(move || google::set_key(&path)).await?
+}
+
+#[tauri::command]
+pub async fn google_connect() -> Result<(), Msg> {
+    heavy(|| google::connect(&i18n::t("google.page", &[]))).await?
+}
+
+#[tauri::command]
+pub fn google_cancel() {
+    google::cancel();
+}
+
+#[tauri::command]
+pub async fn google_forget() -> Result<(), Msg> {
+    heavy(google::forget).await?
+}
+
+#[tauri::command]
+pub fn cloud_stop() {
+    offload::stop();
+}
+
+#[tauri::command]
+pub async fn changes(s: State<'_, Shared>, days: i64) -> Result<state::Changes, Msg> {
+    let s = s.inner().clone();
+    heavy(move || s.changes(days.clamp(1, 35))).await
+}
+
+#[tauri::command]
+pub fn set_auto(s: State<'_, Shared>, rule: Auto) -> Result<(), Msg> {
+    s.store("auto", &rule.tidy())
+}
+
+/// Сколько объектов и байт подходит под правило сейчас.
+#[tauri::command]
+pub async fn auto_preview(s: State<'_, Shared>, rule: Auto) -> Result<(usize, u64), Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        let v = tidy::preview(&s, &rule);
+        (v.len(), v.iter().map(|i| i.size).sum())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn journal(s: State<'_, Shared>) -> Result<Vec<Removed>, Msg> {
+    let s = s.inner().clone();
+    heavy(move || s.history.lock().unwrap().removed(500).map_err(Msg::os)).await?
+}
+
+#[tauri::command]
+pub async fn restore(s: State<'_, Shared>, id: i64) -> Result<(), Msg> {
+    let s = s.inner().clone();
+    heavy(move || tidy::restore(&s, id)).await?
+}
+
+/// Результат прошлого поиска.
+#[tauri::command]
+pub fn dupes(s: State<'_, Shared>) -> Vec<Group> {
+    s.dupes.lock().unwrap().clone()
+}
+
+#[tauri::command]
+pub async fn dupes_find(app: AppHandle, s: State<'_, Shared>) -> Result<Vec<Group>, Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        s.dupes_stop.store(false, Release);
+        let sets = same::candidates(&s.engine.tree.read().unwrap(), &s.home);
+        let mut said = std::time::Instant::now();
+        let v = same::find(&sets, || s.dupes_stop.load(Acquire), |read, total| {
+            if said.elapsed().as_millis() > 150 {
+                said = std::time::Instant::now();
+                let _ = app.emit("dupes", (read, total));
+            }
+        })?;
+        *s.dupes.lock().unwrap() = v.clone();
+        Ok(v)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub fn dupes_stop(s: State<'_, Shared>) {
+    s.dupes_stop.store(true, Release);
+}
+
+#[tauri::command]
+pub async fn dupes_trash(app: AppHandle, s: State<'_, Shared>, paths: Vec<String>) -> Result<Vec<Outcome>, Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        let list = same::removable(&s.dupes.lock().unwrap(), &paths)?;
+        let out: Vec<Outcome> = list
+            .into_iter()
+            .map(|(c, size)| {
+                let done = clean::check_path(&c.path, &s.home).and_then(|_| clean::trash(&c.path));
+                let (back, error) = match done {
+                    Ok(b) => (b, None),
+                    Err(e) => (None, Some(e)),
+                };
+                Outcome { path: c.path, size, error, back }
+            })
+            .collect();
+        tidy::log(&s, "dupes", &out);
+        let gone: Vec<String> = out.iter().filter(|o| o.error.is_none()).map(|o| o.path.clone()).collect();
+        s.engine.removed(&gone);
+        let mut d = s.dupes.lock().unwrap();
+        d.iter_mut().for_each(|g| g.copies.retain(|c| !gone.contains(&c.path)));
+        d.retain(|g| g.copies.len() > 1);
+        drop(d);
+        let _ = app.emit("changed", ());
+        Ok(out)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub fn version(app: AppHandle) -> update::Version {
+    update::version(&app)
+}
+
+#[tauri::command]
+pub async fn update_check(app: AppHandle) -> Result<update::Version, Msg> {
+    update::check(&app).await?;
+    Ok(update::version(&app))
+}
+
+#[tauri::command]
+pub async fn update_install(app: AppHandle, s: State<'_, Shared>) -> Result<(), Msg> {
+    let s = s.inner().clone();
+    update::install(&app, &s).await
+}
+
+#[tauri::command]
+pub fn reveal(path: String) -> Result<(), Msg> {
+    std::process::Command::new("/usr/bin/open")
+        .args(["-R", "--", &path])
+        .status()
+        .map_err(Msg::os)
+        .and_then(|s| if s.success() { Ok(()) } else { Err(Msg::new("err.gone")) })
+}
+
+#[tauri::command]
+pub async fn repos(s: State<'_, Shared>) -> Result<Vec<Repo>, Msg> {
+    let s = s.inner().clone();
+    heavy(move || kind::repos(&s.engine.tree.read().unwrap(), &s.home)).await
+}
+
+#[tauri::command]
+pub async fn history(s: State<'_, Shared>, key: String, days: i64) -> Result<Vec<Point>, Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        s.history.lock().unwrap().series(&key, now() - days.clamp(1, 366) * 86_400, 400).map_err(Msg::os)
+    })
+    .await?
+}
+
+#[derive(Serialize)]
+pub struct Folder {
+    path: String,
+    size: Option<u64>,
+    day_ago: Option<u64>,
+    rule: Option<FolderRule>,
+    points: Vec<Point>,
+}
+
+#[tauri::command]
+pub async fn folders(s: State<'_, Shared>, days: i64) -> Result<Vec<Folder>, Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        let list = s.history.lock().unwrap().folders().map_err(Msg::os)?;
+        let rules = s.folder_rules();
+        Ok(list
+            .into_iter()
+            .map(|path| {
+                let size = s.folder_size(&path);
+                let h = s.history.lock().unwrap();
+                let points = h.series(&path, now() - days.clamp(1, 366) * 86_400, 200).unwrap_or_default();
+                let day_ago = h
+                    .series(&path, now() - 86_400, 1000)
+                    .ok()
+                    .and_then(|p| p.first().map(|p| p.value));
+                Folder { rule: rules.get(&path).cloned(), path, size, day_ago, points }
+            })
+            .collect())
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn add_folder(app: AppHandle, s: State<'_, Shared>, path: String) -> Result<(), Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        let path = safer_core::tree::user_path(path.trim_end_matches('/')).to_string();
+        let size = s.folder_size(&path).ok_or(Msg::new("err.not_on_disk"))?;
+        let h = s.history.lock().unwrap();
+        h.add_folder(&path, now()).map_err(Msg::os)?;
+        h.record(&path, now(), size).map_err(Msg::os)?;
+        drop(h);
+        tray::update(&app, &s);
+        Ok(())
+    })
+    .await?
+}
+
+#[tauri::command]
+pub fn remove_folder(app: AppHandle, s: State<'_, Shared>, path: String) -> Result<(), Msg> {
+    s.history.lock().unwrap().remove_folder(&path).map_err(Msg::os)?;
+    let mut rules = s.folder_rules();
+    if rules.remove(&path).is_some() {
+        s.store("folder_rules", &rules)?;
+    }
+    tray::update(&app, &s);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn growth(s: State<'_, Shared>, days: i64) -> Result<(i64, Vec<Growth>), Msg> {
+    let s = s.inner().clone();
+    heavy(move || s.growth(days.clamp(1, 35), 300_000_000)).await
+}
+
+#[tauri::command]
+pub fn alerts(s: State<'_, Shared>) -> Result<Vec<(i64, serde_json::Value)>, Msg> {
+    let v = s.history.lock().unwrap().alerts(30).map_err(Msg::os)?;
+    Ok(v.into_iter().filter_map(|(ts, j)| serde_json::from_str(&j).ok().map(|j| (ts, j))).collect())
+}
+
+#[derive(Serialize)]
+pub struct Settings {
+    lang: String,
+    lang_now: &'static str,
+    notify: bool,
+    tray_title: bool,
+    rule: Rule,
+    quiet: Vec<Quiet>,
+    auto: Auto,
+    update: bool,
+    login: bool,
+}
+
+#[tauri::command]
+pub fn settings(app: AppHandle, s: State<'_, Shared>) -> Settings {
+    Settings {
+        lang: s.setting("lang", "auto"),
+        lang_now: i18n::current(),
+        notify: s.setting("notify", "1") == "1",
+        tray_title: s.setting("tray_title", "1") == "1",
+        rule: s.rule(),
+        quiet: s.quiet(),
+        auto: tidy::rule(&s),
+        update: s.setting("update", "1") == "1",
+        login: app.autolaunch().is_enabled().unwrap_or(false),
+    }
+}
+
+#[tauri::command]
+pub fn set_setting(app: AppHandle, s: State<'_, Shared>, key: String, value: String) -> Result<Settings, Msg> {
+    match key.as_str() {
+        "login" => {
+            let a = app.autolaunch();
+            if value == "1" { a.enable() } else { a.disable() }.map_err(Msg::os)?;
+        }
+        "lang" | "notify" | "tray_title" | "update" => {
+            s.history.lock().unwrap().set(&key, &value).map_err(Msg::os)?;
+            if key == "lang" {
+                i18n::choose(&value);
+            }
+            if key == "notify" && value == "1" {
+                notify::ask_permission();
+            }
+        }
+        _ => return Err(Msg::os(key)),
+    }
+    tray::update(&app, &s);
+    Ok(settings(app, s))
+}
+
+#[tauri::command]
+pub fn rescan(app: AppHandle, s: State<'_, Shared>) {
+    let s = s.inner().clone();
+    std::thread::spawn(move || state::rescan(&app, &s));
+}
+
+/// Общее правило резкого роста.
+#[tauri::command]
+pub fn set_rule(s: State<'_, Shared>, rule: Rule) -> Result<(), Msg> {
+    s.store("rule", &rule.tidy())
+}
+
+/// Правило одной папки. Без правила папка следует общему.
+#[tauri::command]
+pub fn set_folder_rule(s: State<'_, Shared>, path: String, rule: Option<FolderRule>) -> Result<(), Msg> {
+    let mut all = s.folder_rules();
+    match rule {
+        Some(FolderRule::Own(r)) => all.insert(path, FolderRule::Own(r.tidy())),
+        Some(r) => all.insert(path, r),
+        None => all.remove(&path),
+    };
+    s.store("folder_rules", &all)
+}
+
+/// Не сообщать о росте папки: `days` дней, навсегда (0) или снова сообщать (None).
+#[tauri::command]
+pub fn set_quiet(s: State<'_, Shared>, path: String, days: Option<i64>) -> Result<(), Msg> {
+    let path = safer_core::tree::user_path(path.trim_end_matches('/')).to_string();
+    if path.is_empty() {
+        return Err(Msg::new("err.not_on_disk"));
+    }
+    let mut all = s.quiet();
+    all.retain(|q| q.path != path);
+    if let Some(d) = days {
+        let until = if d == 0 { 0 } else { now() + d.clamp(1, 365) * 86_400 };
+        all.push(Quiet { path, until });
+    }
+    s.store("quiet", &all)
+}
+
+#[tauri::command]
+pub fn open_access_settings(app: AppHandle) {
+    helper::open(&app);
+}
+
+#[tauri::command]
+pub fn close_helper(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("helper") {
+        let _ = w.close();
+    }
+}
+
+#[tauri::command]
+pub fn drag_app(app: AppHandle, window: tauri::WebviewWindow) {
+    helper::drag(&app, window);
+}
+
+/// Ошибки окна попадают в журнал процесса: иначе о них никто не узнает.
+#[tauri::command]
+pub fn ui_log(text: String) {
+    eprintln!("окно: {}", text.chars().take(500).collect::<String>());
+}

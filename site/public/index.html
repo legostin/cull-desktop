@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Space Safer: see what fills your Mac and clear it safely</title>
+<meta name="description" content="A small macOS app that maps your disk, explains every item it offers to remove, and warns you when a folder suddenly grows.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Space Safer: see what fills your Mac and clear it safely">
+<meta property="og:description" content="A small macOS app that maps your disk, explains every item it offers to remove, and warns you when a folder suddenly grows.">
+
+<link rel="icon" href="icon.png">
+<script>
+try {
+  var saved = localStorage.getItem("lang");
+  if ((saved || navigator.language || "").slice(0, 2) === "ru") location.replace("ru/" + location.hash);
+} catch (e) {}
+</script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top">
+  <header class="wide">
+    <a class="logo" href="#top"><img src="icon.png" alt="" width="36" height="36">Space Safer</a>
+    <nav><a href="#findings">Findings</a><a href="#growth">Growth</a><a href="#developers">For developers</a><a href="#rules">Safety rules</a></nav>
+    <a class="lang" href="ru/" hreflang="ru" lang="ru" data-lang="ru">Русский</a>
+  </header>
+  <main id="top" class="hero wide">
+    <section class="say">
+      <h1>See what fills your Mac, and what can safely go</h1>
+      <div><p>Space Safer maps the disk, explains every item it offers to remove, and warns you when a folder suddenly grows.</p><span class="get off">Download coming soon</span><p class="req">macOS 13 or later, Apple silicon</p></div>
+    </section>
+    <section class="demo" aria-label="Disk map with sample data">
+      <div id="map"></div>
+      <div class="tell">
+        <div><p id="tell" aria-live="polite">Orange can go, peach needs a look. Tap a block to see why.</p><p class="sample">All folders and sizes on this page are made up</p></div>
+        <button id="clean" type="button"></button>
+      </div>
+    </section>
+  </main>
+</div>
+
+<section id="findings" class="band">
+  <div class="wide">
+    <div class="head"><h2>Every finding says what it is and what happens without it</h2><p>Safe items are ticked for you. Anything that might be the only copy waits for your decision.</p></div>
+    <div class="finds">
+      <div class="find"><h3>render-engine/target</h3><p>Build results of a project untouched for two weeks</p><p class="then">Comes back with the next build</p><span class="tag safe">Safe</span><b>31.2 GB</b></div>
+      <div class="find"><h3>shop-app/node_modules</h3><p>Libraries of a project</p><p class="then">Comes back after installing packages</p><span class="tag safe">Safe</span><b>18.4 GB</b></div>
+      <div class="find"><h3>Ollama</h3><p>Downloaded AI models</p><p class="then">Large to download again</p><span class="tag review">Check first</span><b>19 GB</b></div>
+      <div class="find"><h3>iPhone</h3><p>Device backup</p><p class="then">May be the only copy of the device’s data</p><span class="tag review">Check first</span><b>11.3 GB</b></div>
+      <div class="find"><h3>atlas → hotfix</h3><p>Git worktree, locked in git</p><p class="then">Cannot be selected until you unlock it</p><span class="tag blocked">Locked</span><b>2.4 GB</b></div>
+    </div>
+    <p class="also">It also finds app and package manager caches, logs, old installers in Downloads, Xcode archives and large files unchanged for 90 days.</p>
+  </div>
+</section>
+
+<section id="growth" class="band sky">
+  <div class="wide">
+    <div class="head"><h2>You hear about sudden growth the same day</h2><p>Space Safer names the folder and what inside it grew. By default it speaks up at 5 GB and 20% in 24 hours. Change the limits, set a separate rule for a folder, or mute one.</p></div>
+    <figure>
+      <div class="plot" role="img" aria-label="Size of the projects folder over a week: about 2 GB for six days, then 60 GB on Sunday">
+        <svg viewBox="0 0 700 100" preserveAspectRatio="none" aria-hidden="true">
+          <path class="area" d="M0 96.5 L560 96 C600 95 615 90 632 62 S670 8 700 6 V100 H0Z"/>
+          <path class="line" d="M0 96.5 L560 96 C600 95 615 90 632 62 S670 8 700 6"/>
+        </svg>
+        <b class="a">2.1 GB</b><b class="b">60 GB</b>
+        <div class="note"><img src="icon.png" alt="" width="40" height="40"><div><p><b>“projects” is growing fast</b><time>now</time></p><p>From 2.1 GB to 60 GB in a day. Mostly render-engine/target: +48 GB.</p></div></div>
+      </div>
+      <div class="days" aria-hidden="true"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+    </figure>
+  </div>
+</section>
+
+<section id="developers" class="band">
+  <div class="wide">
+    <h2>It understands repositories and coding agents</h2>
+    <div class="two">
+      <div><h3>Git worktrees</h3><p>A worktree counts as finished when everything is committed and merged, squash merges included, it has not changed for over 3 days and no program is running inside. Finished ones go to the Trash with one button. Branches stay.</p>
+        <ul class="trees"><li class="over"><div><b>feature-login</b><p>Everything is merged into main</p></div><span>Finished</span><b>6.8 GB</b></li><li class=""><div><b>new-parser</b><p>Uncommitted files: 3</p></div><span>Has work</span><b>4.1 GB</b></li><li class=""><div><b>spike-gpu</b><p>Commits only on this Mac: 2</p></div><span>Has work</span><b>3.2 GB</b></li></ul>
+      </div>
+      <div><h3>AI agents</h3><p>See how much Claude Code, Codex, Cursor and others take, and for Claude Code, how much each project’s sessions add. Session history is your data, so it is never ticked for cleanup.</p>
+        <div class="agent"><p><b>Claude</b><b>41 GB</b></p>
+          <div class="bar" style="width:100%"><i class="p0" style="flex-grow:17"></i><i class="p1" style="flex-grow:12"></i><i class="p2" style="flex-grow:9"></i><i class="p3" style="flex-grow:3"></i></div>
+          <ul><li><i class="p0"></i>Virtual machine <b>17 GB</b></li><li><i class="p1"></i>Worktrees <b>12 GB</b></li><li><i class="p2"></i>Session history <b>9 GB</b></li><li><i class="p3"></i>Other <b>3 GB</b></li></ul></div><div class="agent"><p><b>Codex</b><b>14 GB</b></p>
+          <div class="bar" style="width:34.146341463414636%"><i class="p0" style="flex-grow:8"></i><i class="p1" style="flex-grow:4"></i><i class="p2" style="flex-grow:2"></i></div>
+          <ul><li><i class="p0"></i>Session history <b>8 GB</b></li><li><i class="p1"></i>Worktrees <b>4 GB</b></li><li><i class="p2"></i>Other <b>2 GB</b></li></ul></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band soft">
+  <div class="wide">
+    <h2>The rest of the job</h2>
+    <div class="more"><div><h3>Remove apps with their leftovers</h3><p>Leftovers are matched by the app’s exact identifier. Its documents and settings stay unless you tick them.</p></div><div><h3>Find duplicates</h3><p>Compares the contents of files over 10 MB in your personal folders. One copy always stays.</p></div><div><h3>Move large files to iCloud</h3><p>The original goes to the Trash only after macOS confirms that every file is uploaded.</p></div><div><h3>Clean on a schedule</h3><p>Once a day, only caches, logs and build results, and only to the Trash. Off until you turn it on.</p></div><div><h3>Compare and forecast</h3><p>What grew and shrank in a day, a week or a month, and when the disk fills up at this rate.</p></div><div><h3>Keep an eye on it</h3><p>Free space in the menu bar, and charts for the folders you choose to track.</p></div></div>
+  </div>
+</section>
+
+<section id="rules" class="band navy">
+  <div class="wide">
+    <h2>What it will not do</h2>
+    <div class="rules"><div><h3>Reach outside your home folder</h3><p>The one exception is apps in Applications, and those only go to the Trash.</p></div><div><h3>Trust an old scan</h3><p>Right before removal it checks each item again: is it the same one, is it stored in git, has new work appeared.</p></div><div><h3>Erase unsaved work</h3><p>A worktree with uncommitted changes can only go to the Trash, never be deleted permanently.</p></div><div><h3>Overwrite on the way back</h3><p>The cleaning log puts items back from the Trash. If something new is in their place, it stays untouched.</p></div></div>
+    <p class="note2">The usual way out is the Trash. Permanent deletion is a separate button with its own warning, and it cannot be undone.</p>
+  </div>
+</section>
+
+<section id="download" class="band last">
+  <div class="wide">
+    <h2>After the first scan, it reads only what changed</h2>
+    <dl><div><dt>22 s</dt><dd>first scan of 4.6 million files on the developer’s Mac</dd></div><div><dt>10 min</dt><dd>between checks of changed folders while the window is closed</dd></div><div><dt>13</dt><dd>interface languages</dd></div></dl>
+    <div class="fin"><p>The whole disk is read again once a week, or when macOS loses track of changes. To see everything, the app needs Full Disk Access: without it, macOS hides Documents, Downloads, Photos and some app data. The scan stays on your Mac: the app has no telemetry.</p><div><span class="get off">Download coming soon</span><p class="req">macOS 13 or later, Apple silicon</p></div></div>
+  </div>
+</section>
+
+<footer class="wide"><p>Space Safer. Built with Rust and Tauri.</p><a href="ru/" lang="ru" data-lang="ru">Русский</a></footer>
+<script>window.T = {"map":{"label":"Disk map with sample data","hint":"Orange can go, peach needs a look. Tap a block to see why.","sample":"All folders and sizes on this page are made up","clean":"Clean up {n}","done":"{n} moved to the Trash","doneHint":"The space is freed once you empty it. Until then, everything can go back.","back":"Put back","small":"Small files"},"tiles":{"deps":["Libraries of the shop-app project.","Comes back after installing packages."],"target":["Build results of the render-engine project.","Comes back with the next build."],"derived":["Xcode build results and index for Atlas.","Comes back with the next build."],"caches":["Temporary files of your apps.","The apps will recreate them."],"backup":["iPhone or iPad backup.","May be the only copy of the device’s data."],"models":["AI models downloaded with Ollama.","Large to download again."],"tree":["Separate working copy of a repository.","Uncommitted files: 3."]},"level":{"safe":"Safe","review":"Check first","blocked":"Locked"},"gb":"GB","dec":"."}</script>
+<script src="app.js"></script>
+</body>
+</html>
