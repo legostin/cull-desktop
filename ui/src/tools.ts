@@ -1,13 +1,13 @@
 /** Страницы, которые открываются из «Очистки»: дубликаты и журнал. */
 import { listen } from "@tauri-apps/api/event";
 import { report } from "./cleaning";
-import { offload } from "./cloud";
+import { bringBack, offload } from "./cloud";
 import { act, blank, by, entry, figure, guard, listing, picture, reveal, sorter, waiting } from "./kit";
 import { ago, attempt, base_name, call, confirm, h, num, path, say, size, t, toast, type Msg } from "./lib";
 import type { Outcome, Page } from "./shell";
 
 type Group = { size: number; copies: { path: string; mtime: number }[] };
-type Removed = { id: number; ts: number; how: string; path: string; size: number; back: string | null; restored: number | null };
+type Removed = { id: number; ts: number; how: string; path: string; size: number; back: string | null; restored: number | null; away: { place: string } | null };
 type Top = (tools: Node[]) => Node;
 
 /** Идёт ли поиск: он продолжается, даже если открыть другой раздел. */
@@ -93,8 +93,18 @@ export function journalPage(main: HTMLElement, top: Top): Page {
     const y = body.scrollTop;
     body.replaceChildren(list.length ? h("div", { class: "sheet" }, listing(order.sort(list).map((r) => entry({
       pic: picture(r.path, !/\.\w{2,4}$/.test(r.path)), name: base_name(r.path), at: r.path, tag: h("span", { class: "tag" }, t("journal.how." + r.how)), meta: ago(r.ts), size: r.size,
-      acts: [r.restored ? h("span", { class: "muted small" }, t("journal.restored")) : !r.back ? h("span", { class: "muted small" }, t("journal.forever"))
-        : h("button", { onclick: async () => { if (await attempt(async () => { await call("restore", { id: r.id }); return true; })) toast(t("journal.done")); void refresh(); } }, t("journal.restore"))],
+      acts: [r.restored ? h("span", { class: "muted small" }, t("journal.restored")) : !r.back && !r.away ? h("span", { class: "muted small" }, t("journal.forever"))
+        : h("button", { onclick: async () => {
+          try {
+            await call("restore", { id: r.id });
+            toast(t("journal.done"));
+          } catch (e) {
+            // Корзину уже очистили, но архив лежит в облаке.
+            if (r.away && ["journal.gone", "journal.no_access"].includes((e as Msg).code)) await bringBack(r.path, r.id);
+            else toast(say(e as Msg), true);
+          }
+          void refresh();
+        } }, t("journal.restore"))],
     })))) : blank("clock", t("journal.empty")));
     body.scrollTop = y;
   });

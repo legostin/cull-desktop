@@ -601,10 +601,21 @@ fn cloud_keeps_the_original_until_confirmed() {
     file(format!("{h}/Library/x/big.bin"), M);
     let t = full(&h);
     let code = |p: &str| cloud::check_source(&t, &format!("{h}/{p}"), &h).map_err(|e| e.code);
-    assert!(code("Movies/trip").is_ok());
-    assert_eq!(code("dev"), Err("cloud.repo"));
-    assert_eq!(code("dev/app/big.bin"), Err("cloud.repo"));
-    assert_eq!(code("Library/x/big.bin"), Err("cloud.not_personal"));
+    let packed = |p: &str| code(p).map(|x| x.1);
+    assert_eq!(packed("Movies/trip"), Ok(false));
+    // Репозиторий и папка с ним уходят архивом, а кусок репозитория отдельно от него не уходит.
+    assert_eq!((packed("dev"), packed("dev/app")), (Ok(true), Ok(true)));
+    assert_eq!(packed("dev/app/big.bin"), Err("cloud.part"));
+    std::os::unix::fs::symlink("a.bin", format!("{src}/link")).unwrap();
+    assert_eq!(cloud::needs_pack(&src), Ok(true));
+    assert_eq!(cloud::needs_pack(&one), Ok(false));
+    file(format!("{root}/Space Safer/app.tar.gz"), 5);
+    file(format!("{h}/app.tar.gz"), M);
+    let m = cloud::send(&format!("{h}/app.tar.gz"), &root, |_| Sent::Done, || {}, || false, |_| {}).unwrap();
+    assert!(m.to.ends_with("/app 2.tar.gz"));
+    assert_eq!(cloud::bring(Path::new(&m.to)), Ok(1.0));
+    assert_eq!(cloud::bring(Path::new("/нет")).unwrap_err().code, "cloud.lost");
+    assert_eq!(packed("Library/x/big.bin"), Err("cloud.not_personal"));
 }
 
 #[test]

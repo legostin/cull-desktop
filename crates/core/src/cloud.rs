@@ -63,27 +63,30 @@ fn icloud_free() -> Option<u64> {
     String::from_utf8_lossy(&o.stdout).split_whitespace().next()?.parse().ok()
 }
 
-/// Что не стоит отдавать облаку: проекты, программы и то, что проще скачать заново.
-pub fn check_source(t: &Tree, path: &str, home: &str) -> Result<u32, Msg> {
+/// Что не стоит отдавать облаку: программы, медиатеки и куски репозиториев. Второй ответ: внутри есть репозиторий
+/// или зависимости, поэтому папка поедет одним архивом.
+pub fn check_source(t: &Tree, path: &str, home: &str) -> Result<(u32, bool), Msg> {
     clean::check_path(path, home)?;
     let rel = path.strip_prefix(home).unwrap_or(path);
     if rel.starts_with("/Library/") || rel.starts_with("/.") {
         return Err("cloud.not_personal".into());
     }
     let id = t.find(path).ok_or("err.gone")?;
-    let mut up = id;
+    let mut up = t.nodes[id as usize].parent;
     while up != NONE && up != 0 {
         if crate::kind::is_repo(t, up) {
-            return Err("cloud.repo".into());
+            return Err("cloud.part".into());
         }
         up = t.nodes[up as usize].parent;
     }
+    let mut pack = false;
     let mut stack = vec![id];
     while let Some(i) = stack.pop() {
         let name = t.name(i);
         if t.nodes[i as usize].is_dir() {
             if crate::kind::is_repo(t, i) || name == "node_modules" {
-                return Err("cloud.repo".into());
+                pack = true;
+                continue;
             }
             if [".app", ".photoslibrary", ".sparsebundle", ".musiclibrary"].iter().any(|e| name.ends_with(e)) {
                 return Err("cloud.package".into());
@@ -91,7 +94,16 @@ pub fn check_source(t: &Tree, path: &str, home: &str) -> Result<u32, Msg> {
             stack.extend(t.children(i));
         }
     }
-    Ok(id)
+    Ok((id, pack))
+}
+
+/// Ссылки и десятки тысяч файлов облако папкой не примет, а архивом примет.
+pub fn needs_pack(path: &str) -> Result<bool, Msg> {
+    match walk(Path::new(path)) {
+        Ok(_) => Ok(false),
+        Err(e) if matches!(e.code, "cloud.links" | "cloud.many") => Ok(true),
+        Err(e) => Err(e),
+    }
 }
 
 /// Что облако говорит о файле.
@@ -164,6 +176,8 @@ pub struct Moved {
     pub size: u64,
     /// Копия в облаке больше не занимает место на диске.
     pub released: bool,
+    /// Номер в Google Диске, по нему файл можно вернуть.
+    pub id: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -204,7 +218,7 @@ pub(crate) fn walk(src: &Path) -> Result<(Vec<PathBuf>, Vec<File>), Msg> {
 
 /// Свободное имя: чужие файлы в облаке не перезаписываем.
 fn vacant(dir: &Path, name: &str) -> PathBuf {
-    let (stem, ext) = match name.rsplit_once('.') {
+    let (stem, ext) = match name.strip_suffix(".tar.gz").map(|s| (s, "tar.gz")).or(name.rsplit_once('.')) {
         Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
         _ => (name, String::new()),
     };
@@ -292,7 +306,25 @@ pub fn send(
         let _ = clean::erase(&to.to_string_lossy());
         return Err(e);
     }
-    Ok(Moved { to: to.to_string_lossy().into_owned(), size: total, released: false })
+    Ok(Moved { to: to.to_string_lossy().into_owned(), size: total, released: false, id: None })
+}
+
+/// Доля файла, которая уже на этом Mac. Просит облако скачать его, если он ещё там.
+pub fn bring(path: &Path) -> Result<f64, Msg> {
+    use objc2_foundation::*;
+    let m = std::fs::metadata(path).map_err(|_| "cloud.lost")?;
+    // Выгруженный файл помечен, его содержимого на диске нет.
+    const DATALESS: u32 = 0x4000_0000;
+    if std::os::macos::fs::MetadataExt::st_flags(&m) & DATALESS == 0 {
+        return Ok(1.0);
+    }
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+    NSFileManager::defaultManager().startDownloadingUbiquitousItemAtURL_error(&url).map_err(|e| Msg::os(e.localizedDescription()))?;
+    let mut v = None;
+    #[allow(deprecated)]
+    let _ = unsafe { url.getResourceValue_forKey_error(&mut v, NSURLUbiquitousItemPercentDownloadedKey) };
+    let part = v.and_then(|v| v.downcast::<NSNumber>().ok()).map_or(0.0, |n| n.as_f64() / 100.0);
+    Ok(part.clamp(0.0, 0.99))
 }
 
 /// Освобождает место, которое занимает копия в папке облака.

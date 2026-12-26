@@ -123,9 +123,14 @@ pub fn restore(path: &str, back: &str, ino: u64) -> Result<(), Msg> {
     }
     let parent = Path::new(path).parent().ok_or("err.path")?;
     std::fs::create_dir_all(parent).map_err(Msg::os)?;
-    // Обычный rename молча затёр бы пустую папку или файл, появившиеся в этот миг.
-    let c = |s: &str| std::ffi::CString::new(s).map_err(Msg::os);
-    let (from, to) = (c(back)?, c(path)?);
+    rename_new(Path::new(back), Path::new(path))
+}
+
+/// Обычный rename молча затёр бы пустую папку или файл, появившиеся в этот миг.
+pub fn rename_new(from: &Path, to: &Path) -> Result<(), Msg> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(Msg::os);
+    let (from, to) = (c(from)?, c(to)?);
     let ok = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0;
     if ok { Ok(()) } else {
         let e = std::io::Error::last_os_error();

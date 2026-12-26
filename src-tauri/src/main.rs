@@ -101,6 +101,8 @@ fn main() {
             commands::uninstall,
             commands::cloud_places,
             commands::cloud_send,
+            commands::cloud_check,
+            commands::cloud_back,
             commands::cloud_stop,
             commands::google_link,
             commands::google_key,

@@ -24,6 +24,8 @@ pub struct Removed {
     #[serde(skip)]
     pub ino: u64,
     pub restored: Option<i64>,
+    /// Архив в облаке, из которого это можно вернуть.
+    pub away: Option<crate::pack::Away>,
 }
 
 type R<T> = rusqlite::Result<T>;
@@ -42,9 +44,13 @@ impl History {
              CREATE TABLE IF NOT EXISTS folder(path TEXT PRIMARY KEY, added INTEGER);
              CREATE TABLE IF NOT EXISTS dirs(ts INTEGER, path TEXT, size INTEGER, PRIMARY KEY(ts,path)) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS alert(ts INTEGER, path TEXT, before INTEGER, now INTEGER, json TEXT);
-             CREATE TABLE IF NOT EXISTS removed(id INTEGER PRIMARY KEY, ts INTEGER, how TEXT, path TEXT, size INTEGER, back TEXT, ino INTEGER, restored INTEGER);
+             CREATE TABLE IF NOT EXISTS removed(id INTEGER PRIMARY KEY, ts INTEGER, how TEXT, path TEXT, size INTEGER, back TEXT, ino INTEGER, restored INTEGER, away TEXT);
              CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT);",
         )?;
+        // В журнале прежних версий этого столбца нет.
+        if c.prepare("SELECT away FROM removed").is_err() {
+            c.execute_batch("ALTER TABLE removed ADD COLUMN away TEXT")?;
+        }
         Ok(History(c))
     }
 
@@ -182,12 +188,18 @@ impl History {
                 params![ts, how, o.path, o.size as i64, back, ino.map(|i| i as i64)],
             )?;
         }
-        tx.execute("DELETE FROM removed WHERE ts<?", [ts - 366 * 86_400])?;
+        tx.execute("DELETE FROM removed WHERE ts<? AND away IS NULL", [ts - 366 * 86_400])?;
         tx.commit()
+    }
+    /// Запоминает, где в облаке лежит только что выгруженное.
+    pub fn set_away(&self, path: &str, away: &crate::pack::Away) -> R<()> {
+        let json = serde_json::to_string(away).unwrap_or_default();
+        self.0.execute("UPDATE removed SET away=? WHERE id=(SELECT MAX(id) FROM removed WHERE path=? AND how='cloud')", params![json, path])?;
+        Ok(())
     }
     pub fn removed(&self, limit: i64) -> R<Vec<Removed>> {
         self.0
-            .prepare_cached("SELECT id,ts,how,path,size,back,ino,restored FROM removed ORDER BY id DESC LIMIT ?")?
+            .prepare_cached("SELECT id,ts,how,path,size,back,ino,restored,away FROM removed ORDER BY id DESC LIMIT ?")?
             .query_map([limit], |r| {
                 Ok(Removed {
                     id: r.get(0)?,
@@ -198,6 +210,7 @@ impl History {
                     back: r.get(5)?,
                     ino: r.get::<_, Option<i64>>(6)?.unwrap_or(0) as u64,
                     restored: r.get(7)?,
+                    away: r.get::<_, Option<String>>(8)?.and_then(|s| serde_json::from_str(&s).ok()),
                 })
             })?
             .collect()

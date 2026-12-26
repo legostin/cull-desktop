@@ -22,6 +22,7 @@ struct Google {
     log: Vec<String>,
     /// Какую беду устроить и сколько раз.
     drop: usize,
+    cut: usize,
     busy: usize,
     expire: usize,
     lose_session: usize,
@@ -94,7 +95,21 @@ fn serve(c: &mut TcpStream, g: &Mutex<Google>, base: &str) -> Option<()> {
         }
         ("GET", p) => {
             g.late_sums = g.late_sums.saturating_sub(1);
-            let t = show(&g, p.rsplit('/').next()?);
+            let id = p.rsplit('/').next()?;
+            let Some(n) = g.nodes.get(id) else { return say("404 Not Found", "", "{}") };
+            if url.ends_with("alt=media") {
+                let from: usize = h("range")?.strip_prefix("bytes=")?.strip_suffix('-')?.parse().ok()?;
+                let (all, rest) = (n.data.len(), n.data[from..].to_vec());
+                write!(c, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {from}-{}/{all}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", all - 1, rest.len()).ok()?;
+                // Обрыв на середине: остаток спросят отдельно.
+                let cut = if g.cut > 0 { g.cut -= 1; rest.len() / 2 } else { rest.len() };
+                return c.write_all(&rest[..cut]).ok();
+            }
+            if url.contains("size") {
+                let t = format!(r#"{{"id":"{id}","size":"{}","trashed":false}}"#, n.data.len());
+                return say("200 OK", "", &t);
+            }
+            let t = show(&g, id);
             say("200 OK", "", &t)
         }
         ("DELETE", p) => {
@@ -217,6 +232,15 @@ fn upload_survives_trouble_and_proves_the_copy() {
     assert!(at("пусто.txt").1.data.is_empty());
     let count = || g.lock().unwrap().nodes.len();
     assert_eq!(count(), 7);
+    assert_eq!(m.id, Some(at("Фото 'лето'").0));
+
+    // Скачивание переживает обрывы и продолжает с того же места.
+    g.lock().unwrap().cut = 2;
+    let (back, id) = (d.path().join("back.bin"), at("big.bin").0);
+    let last = std::cell::Cell::new(0);
+    api.fetch(&id, &back, |n, all, _| { assert!(n >= last.get() && all == 9_000_001); last.set(n); }).unwrap();
+    assert!(std::fs::read(&back).unwrap() == big && last.get() == 9_000_001);
+    assert_eq!(api.fetch("чужой", &back, |_, _, _| {}).unwrap_err().code, "cloud.lost");
 
     // Испорченная копия: ошибка, всё созданное убрано, папка приложения одна.
     g.lock().unwrap().corrupt = true;

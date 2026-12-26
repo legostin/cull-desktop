@@ -381,6 +381,26 @@ pub async fn cloud_send(app: AppHandle, s: State<'_, Shared>, path: String, plac
     .await?
 }
 
+/// Поедет ли папка архивом.
+#[tauri::command]
+pub async fn cloud_check(s: State<'_, Shared>, path: String) -> Result<bool, Msg> {
+    let s = s.inner().clone();
+    heavy(move || offload::check(&s, &path)).await?
+}
+
+#[tauri::command]
+pub async fn cloud_back(app: AppHandle, s: State<'_, Shared>, id: i64) -> Result<(), Msg> {
+    let s = s.inner().clone();
+    heavy(move || {
+        let out = offload::bring_back(&app, &s, id, |p| {
+            let _ = app.emit("offload", p.clone());
+        });
+        let _ = app.emit("changed", ());
+        out
+    })
+    .await?
+}
+
 #[tauri::command]
 pub async fn google_link() -> Result<google::Link, Msg> {
     heavy(google::link).await

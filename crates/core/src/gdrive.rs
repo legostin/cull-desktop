@@ -1,6 +1,7 @@
 //! Google Диск напрямую через его API, без программы Google.
 //! Право `drive.file` открывает только файлы, которые создало само приложение.
 use crate::cloud::{FOLDER, Moved, Progress, walk};
+use crate::hash::{self, hex};
 use crate::msg::Msg;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -132,52 +133,6 @@ fn decode(s: &str) -> String {
 }
 fn form(pairs: &[(&str, &str)]) -> String {
     pairs.iter().map(|(k, v)| format!("{k}={}", encode(v))).collect::<Vec<_>>().join("&")
-}
-
-mod hash {
-    //! Контрольные суммы из системной библиотеки.
-    use std::ffi::c_void;
-    #[repr(C, align(16))]
-    struct Ctx([u8; 256]);
-    unsafe extern "C" {
-        fn CC_SHA256_Init(c: *mut Ctx) -> i32;
-        fn CC_SHA256_Update(c: *mut Ctx, d: *const c_void, n: u32) -> i32;
-        fn CC_SHA256_Final(o: *mut u8, c: *mut Ctx) -> i32;
-        fn CC_MD5_Init(c: *mut Ctx) -> i32;
-        fn CC_MD5_Update(c: *mut Ctx, d: *const c_void, n: u32) -> i32;
-        fn CC_MD5_Final(o: *mut u8, c: *mut Ctx) -> i32;
-    }
-    /// SHA-256 и MD5 сразу: первой у Google иногда ещё нет.
-    pub struct Sums(Box<Ctx>, Box<Ctx>);
-    impl Sums {
-        pub fn new() -> Sums {
-            let mut s = Sums(Box::new(Ctx([0; 256])), Box::new(Ctx([0; 256])));
-            unsafe {
-                CC_SHA256_Init(&mut *s.0);
-                CC_MD5_Init(&mut *s.1);
-            }
-            s
-        }
-        pub fn add(&mut self, b: &[u8]) {
-            for b in b.chunks(1 << 30) {
-                unsafe {
-                    CC_SHA256_Update(&mut *self.0, b.as_ptr().cast(), b.len() as u32);
-                    CC_MD5_Update(&mut *self.1, b.as_ptr().cast(), b.len() as u32);
-                }
-            }
-        }
-        pub fn end(mut self) -> ([u8; 32], [u8; 16]) {
-            let (mut a, mut b) = ([0; 32], [0; 16]);
-            unsafe {
-                CC_SHA256_Final(a.as_mut_ptr(), &mut *self.0);
-                CC_MD5_Final(b.as_mut_ptr(), &mut *self.1);
-            }
-            (a, b)
-        }
-    }
-}
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 /// 43 случайных знака.
@@ -522,6 +477,71 @@ impl<'a> Drive<'a> {
         }
     }
 
+    /// Скачивает свой файл. После обрыва продолжает с того же места.
+    pub fn fetch(&self, id: &str, to: &Path, mut step: impl FnMut(u64, u64, bool)) -> Result<(), Msg> {
+        let about = self.call(|| {}, |t| {
+            read(self.agent.get(format!("{}/files/{id}?fields=id,size,trashed", self.urls.api)).header("Authorization", format!("Bearer {t}")).call())
+        })?;
+        if about.status == 404 {
+            return Err("cloud.lost".into());
+        }
+        if !about.ok() {
+            return Err(about.error());
+        }
+        let total = about.json()["size"].as_str().and_then(|s| s.parse::<u64>().ok()).ok_or("cloud.lost")?;
+        let url = format!("{}/files/{id}?alt=media", self.urls.api);
+        let mut out = std::fs::File::create(to).map_err(Msg::os)?;
+        let at = std::cell::Cell::new(0u64);
+        while at.get() < total {
+            let before = at.get();
+            let step = RefCell::new(&mut step);
+            let out = RefCell::new(&mut out);
+            let full = std::cell::Cell::new(None);
+            let r = self.call(|| (step.borrow_mut())(at.get(), total, false), |t| {
+                let from = at.get();
+                let r = self.agent.get(&url).header("Authorization", format!("Bearer {t}")).header("Range", format!("bytes={from}-")).call();
+                let mut r = r.map_err(|e| e.to_string())?;
+                let status = r.status().as_u16();
+                if status != 206 && !(status == 200 && from == 0) {
+                    return read(Ok(r));
+                }
+                let mut body = r.body_mut().as_reader();
+                let mut buf = vec![0u8; 1 << 18];
+                while !(self.cancelled)() {
+                    match body.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            if let Err(e) = out.borrow_mut().write_all(&buf[..n]) {
+                                full.set(Some(Msg::os(e)));
+                                break;
+                            }
+                            at.set(at.get() + n as u64);
+                            (step.borrow_mut())(at.get().min(total), total, true);
+                        }
+                        Err(_) => break,
+                    }
+                }
+                Ok(Reply { status: 200, location: None, range: None, body: String::new() })
+            })?;
+            if let Some(e) = full.take() {
+                return Err(e);
+            }
+            if !r.ok() {
+                return Err(r.error());
+            }
+            if (self.cancelled)() {
+                return Err("cloud.cancelled".into());
+            }
+            if at.get() == before {
+                std::thread::sleep(Duration::from_secs(1).min(self.patience));
+                if self.patience.is_zero() {
+                    return Err("google.offline".into());
+                }
+            }
+        }
+        if at.get() == total { Ok(()) } else { Err("google.mismatch".into()) }
+    }
+
     /// Выгружает файл или папку. Успех означает, что суммы всех файлов сошлись и оригинал за это время не менялся.
     pub fn send(&self, src: &str, mut step: impl FnMut(&Progress)) -> Result<Moved, Msg> {
         let src = Path::new(src);
@@ -573,7 +593,7 @@ impl<'a> Drive<'a> {
             }
             return Err(e);
         }
-        Ok(Moved { to: format!("{FOLDER}/{name}"), size: total, released: true })
+        Ok(Moved { to: format!("{FOLDER}/{name}"), size: total, released: true, id: top })
     }
 }
 
