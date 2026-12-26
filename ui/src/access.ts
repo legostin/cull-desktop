@@ -7,6 +7,9 @@ import { header, main, now, show, type Page } from "./shell";
 type Labels = { section: string; folders: string; add: string; bypass: string; ok: string; turn_on: string; quit: string };
 type Access = { full: boolean; steps: boolean; folders: { key: string; name: string; path: string; open: boolean }[]; placed: boolean | null; replaces: boolean; labels: Labels };
 
+/** Окно macOS поверх настроек. */
+type Over = "nothing" | "picker" | "review" | "ask";
+
 const COUNT = 6;
 /** Шаги для macOS 27.3 и новее. Названия кнопок приходят из самой macOS. */
 const steps = (l: Labels) => Array.from({ length: COUNT }, (_, i) => ({ text: t(`guide.${i + 1}`, l), note: t(`guide.${i + 1}n`, l) }));
@@ -68,7 +71,7 @@ export async function guideWindow(app: HTMLElement, icon: string) {
   const text = h("div", { class: "say", "aria-live": "polite" });
   app.replaceChildren(img, text, h("div", { class: "x" }, act("close", t("ui.cancel"), () => call("close_helper"))));
   const list = steps(labels);
-  let at = 0, over = false, picking = false;
+  let at = 0, over = false, open: Over = "nothing";
   const draw = () => {
     if (over) return;
     if (!guided) return text.replaceChildren(h("h2", null, t("helper.title")), h("p", { class: "muted" }, t("helper.text")));
@@ -79,11 +82,15 @@ export async function guideWindow(app: HTMLElement, icon: string) {
         at < COUNT - 1 && h("button", { class: "primary", onclick: () => { at++; draw(); } }, t("guide.next"))));
   };
   draw();
-  // Окно выбора программы открылось: «+» нажат. Закрылось: программа выбрана. Остальные окна macOS отсюда не видны.
-  await listen<boolean>("dialog", (e) => {
-    if (e.payload === picking) return;
-    picking = e.payload;
-    if (picking) at = 1; else if (at === 1) at = 2;
+  // Шаг меняем, только когда открылось или закрылось окно macOS: кнопками тоже можно листать.
+  await listen<Over>("dialog", (e) => {
+    if (e.payload === open) return;
+    open = e.payload;
+    if (open === "picker") at = 1;
+    else if (open === "review") at = 3;
+    // Короткий вопрос до предупреждений предлагает выбрать способ, а после них перезапуск.
+    else if (open === "ask") at = at < 3 ? 2 : 5;
+    else if (at === 1) at = 2;
     draw();
   });
   await listen<boolean>("granted", (e) => {

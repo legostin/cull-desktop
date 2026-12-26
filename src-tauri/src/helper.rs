@@ -20,8 +20,10 @@ use std::sync::atomic::Ordering::*;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-const W: f64 = 460.0;
-const H: f64 = 204.0;
+/// Узкая карточка: помещается сбоку от настроек даже на экране ноутбука.
+const W: f64 = 280.0;
+const H: f64 = 336.0;
+const GAP: f64 = 14.0;
 /// Сторож, который откроет программу снова, если её закроет macOS.
 static WATCH: Mutex<Option<Child>> = Mutex::new(None);
 const PANE: &str = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles";
@@ -39,17 +41,28 @@ pub fn bundle() -> Option<PathBuf> {
     exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).map(PathBuf::from)
 }
 
-/// Самое большое обычное окно Системных настроек, в точках от левого верхнего угла экрана,
-/// и открыто ли рядом с ним ещё одно: это окно выбора файла после «+».
-fn settings_window() -> Option<(CGRect, bool)> {
+/// Что открыто поверх настроек. Содержимого чужих окон не видно, поэтому узнаём их по размеру.
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Over {
+    Nothing,
+    /// Выбор программы после «+»: шириной с сами настройки.
+    Picker,
+    /// Высокий лист с тремя предупреждениями.
+    Review,
+    /// Короткий вопрос: про способ доступа или про перезапуск.
+    Ask,
+}
+
+/// Окна Системных настроек на экране, в точках от левого верхнего угла.
+fn settings_window() -> Option<(CGRect, Over)> {
     let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(
         "com.apple.systempreferences",
     ));
     let pid = apps.iter().next()?.processIdentifier() as i64;
     let list =
         copy_window_info(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID)?;
-    let mut best: Option<CGRect> = None;
-    let mut wide = 0;
+    let mut all = Vec::new();
     for w in list.iter() {
         let d: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_get_rule(*w as _) };
         let get = |k| d.find(unsafe { CFString::wrap_under_get_rule(k) });
@@ -58,41 +71,68 @@ fn settings_window() -> Option<(CGRect, bool)> {
         if int(unsafe { kCGWindowOwnerPID }) != Some(pid) || !int(unsafe { kCGWindowLayer }).is_some_and(|l| (0..=8).contains(&l)) {
             continue;
         }
-        let Some(r) = get(unsafe { kCGWindowBounds })
+        let r = get(unsafe { kCGWindowBounds })
             .and_then(|b| b.downcast::<CFDictionary>())
-            .and_then(|b| CGRect::from_dict_representation(&b))
-        else {
-            continue;
-        };
-        wide += (r.size.width > 400.0 && r.size.height > 250.0) as u32;
-        if r.size.width > 300.0 && best.is_none_or(|b| r.size.height > b.size.height) {
-            best = Some(r);
-        }
+            .and_then(|b| CGRect::from_dict_representation(&b));
+        all.extend(r);
     }
-    best.map(|b| (b, wide > 1))
+    sort_out(&all)
 }
 
-/// Под окном настроек, а если снизу нет места, то поверх его нижнего края.
-fn beside(r: CGRect, bottom: f64) -> (f64, f64) {
-    let x = r.origin.x + (r.size.width - W) / 2.0;
-    let under = r.origin.y + r.size.height + 10.0;
-    let y = if under + H <= bottom { under } else { (r.origin.y + r.size.height).min(bottom) - H - 14.0 };
+fn sort_out(all: &[CGRect]) -> Option<(CGRect, Over)> {
+    // Лист с предупреждениями выше самих настроек, но уже, поэтому сначала смотрим на ширину.
+    let tallest = |min: f64| {
+        let v = all.iter().enumerate().filter(|(_, r)| r.size.width >= min);
+        v.max_by(|a, b| a.1.size.height.total_cmp(&b.1.size.height)).map(|(i, _)| i)
+    };
+    let main = tallest(640.0).or_else(|| tallest(300.0))?;
+    let rest = || all.iter().enumerate().filter(|(i, _)| *i != main).map(|(_, r)| r.size);
+    let over = if rest().any(|s| s.width >= 640.0 && s.height > 250.0) {
+        Over::Picker
+    } else if rest().any(|s| s.width >= 400.0 && s.height >= 480.0) {
+        Over::Review
+    } else if rest().any(|s| s.width >= 200.0 && s.height >= 120.0) {
+        Over::Ask
+    } else {
+        Over::Nothing
+    };
+    Some((all[main], over))
+}
+
+/// Справа от настроек, а если там тесно, то слева. Когда тесно с обеих сторон, прижимаемся к краю экрана,
+/// где места больше. `area`: часть экрана без строки меню и Dock.
+fn beside(r: CGRect, area: (f64, f64, f64, f64)) -> (f64, f64) {
+    let (left, top, right, bottom) = area;
+    let (l, e) = (r.origin.x, r.origin.x + r.size.width);
+    let x = if e + GAP + W <= right {
+        e + GAP
+    } else if l - GAP - W >= left {
+        l - GAP - W
+    } else if right - e >= l - left {
+        right - W
+    } else {
+        left
+    };
+    // На уровне списка программ.
+    let y = (r.origin.y + 90.0).min(bottom - H - GAP).max(top);
     (x, y)
 }
 
-fn bottom_of(w: &WebviewWindow, r: CGRect) -> f64 {
-    let mid = r.origin.x + r.size.width / 2.0;
-    let monitors = w.available_monitors().unwrap_or_default();
-    let frame = |m: &tauri::Monitor| {
-        let k = m.scale_factor();
-        let (p, s) = (m.position().to_logical::<f64>(k), m.size().to_logical::<f64>(k));
-        (p.x, p.y, s.width, s.height)
-    };
-    monitors
+/// Свободная часть того экрана, где стоят настройки.
+fn area_of(w: &WebviewWindow, r: CGRect) -> (f64, f64, f64, f64) {
+    let mid = (r.origin.x + r.size.width / 2.0, r.origin.y + 20.0);
+    let all: Vec<_> = w
+        .available_monitors()
+        .unwrap_or_default()
         .iter()
-        .map(frame)
-        .find(|f| mid >= f.0 && mid < f.0 + f.2 && r.origin.y >= f.1 && r.origin.y < f.1 + f.3)
-        .map_or(f64::MAX, |f| f.1 + f.3)
+        .map(|m| {
+            let (k, a) = (m.scale_factor(), m.work_area());
+            let (p, s) = (a.position.to_logical::<f64>(k), a.size.to_logical::<f64>(k));
+            (p.x, p.y, p.x + s.width, p.y + s.height)
+        })
+        .collect();
+    let holds = |a: &&(f64, f64, f64, f64)| mid.0 >= a.0 && mid.0 < a.2 && mid.1 >= a.1 - 40.0 && mid.1 < a.3 + 100.0;
+    all.iter().find(holds).or(all.first()).copied().unwrap_or((0.0, 0.0, f64::MAX, f64::MAX))
 }
 
 pub fn open(app: &AppHandle) {
@@ -158,22 +198,22 @@ fn follow(app: &AppHandle, w: &WebviewWindow) {
     let mut at = None;
     let mut lost = Instant::now();
     let mut checked = Instant::now();
-    let mut dialog = false;
+    let mut dialog = Over::Nothing;
     let mut told = false;
     let mut told_at = Instant::now();
     while app.get_webview_window("helper").is_some() {
         match settings_window() {
-            Some((r, more)) => {
+            Some((r, over)) => {
                 lost = Instant::now();
                 // Повторяем раз в секунду: подсказка могла ещё не загрузиться, а лишние сообщения она пропускает.
-                if more != dialog || told_at.elapsed() > Duration::from_secs(1) {
+                if over != dialog || told_at.elapsed() > Duration::from_secs(1) {
                     told_at = Instant::now();
-                    dialog = more;
-                    let _ = w.emit("dialog", more);
+                    dialog = over;
+                    let _ = w.emit("dialog", over);
                     #[cfg(debug_assertions)]
                     let _ = w.eval("setTimeout(()=>window.__TAURI_INTERNALS__.invoke('ui_log',{text:document.body.innerText}),300)");
                 }
-                let to = beside(r, bottom_of(w, r));
+                let to = beside(r, area_of(w, r));
                 // Двигаем, только когда сдвинулись настройки: подсказку можно отодвинуть рукой.
                 if at != Some(to) {
                     let _ = w.set_position(LogicalPosition::new(to.0, to.1));
@@ -229,13 +269,36 @@ pub fn drag(app: &AppHandle, w: WebviewWindow) {
 mod tests {
     use super::*;
     use core_graphics::geometry::{CGPoint, CGSize};
+    fn r(x: f64, y: f64, w: f64, h: f64) -> CGRect {
+        CGRect::new(&CGPoint::new(x, y), &CGSize::new(w, h))
+    }
+
     #[test]
-    fn helper_stays_on_screen() {
-        let r = |y, h| CGRect::new(&CGPoint::new(100.0, y), &CGSize::new(720.0, h));
-        assert_eq!(beside(r(50.0, 600.0), 1000.0), (230.0, 660.0));
-        let (_, y) = beside(r(200.0, 750.0), 1000.0);
-        assert!(y + H <= 1000.0 && y > 200.0);
-        let (_, y) = beside(r(500.0, 750.0), 1000.0);
-        assert!(y + H <= 1000.0);
+    fn helper_stands_beside_settings() {
+        let screen = (0.0, 39.0, 2056.0, 1245.0);
+        assert_eq!(beside(r(595.0, 332.0, 865.0, 625.0), screen), (1474.0, 422.0));
+        // Справа тесно: слева.
+        assert_eq!(beside(r(1100.0, 100.0, 865.0, 625.0), screen).0, 1100.0 - GAP - W);
+        // Настройки у самого низа: карточка всё равно целиком на экране.
+        let (_, y) = beside(r(595.0, 1000.0, 865.0, 625.0), screen);
+        assert!(y + H <= 1245.0);
+        // Ноутбук, настройки посередине: сбоку помещается.
+        assert!(beside(r(302.0, 100.0, 865.0, 625.0), (0.0, 39.0, 1470.0, 880.0)).0 >= 302.0 + 865.0);
+        // Тесно с обеих сторон: у края, но на экране.
+        let (x, _) = beside(r(250.0, 100.0, 865.0, 625.0), (0.0, 39.0, 1280.0, 760.0));
+        assert_eq!(x, 0.0);
+    }
+
+    #[test]
+    fn dialogs_are_told_apart() {
+        let main = r(595.0, 332.0, 865.0, 625.0);
+        let over = |w, h| sort_out(&[r(700.0, 380.0, w, h), main]).unwrap();
+        // Размеры сняты с macOS 27.3.
+        assert_eq!(over(880.0, 448.0).1, Over::Picker);
+        assert_eq!(over(540.0, 672.0).1, Over::Review);
+        assert_eq!(over(540.0, 672.0).0.size.width, 865.0);
+        assert_eq!(over(304.0, 220.0).1, Over::Ask);
+        assert_eq!(sort_out(&[main]).unwrap().1, Over::Nothing);
+        assert!(sort_out(&[]).is_none());
     }
 }

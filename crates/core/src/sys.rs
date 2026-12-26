@@ -324,9 +324,21 @@ pub fn purgeable(path: &str) -> u64 {
 }
 
 /// Полный доступ к диску есть, если читается база TCC. Запросов у пользователя это не вызывает.
+/// Пробуем открыть файлы, которые macOS показывает только с полным доступом. Содержимое не читаем.
+/// Одного файла мало: в macOS 27.3 личной базы TCC уже нет, а Safari или Сообщениями могли не пользоваться.
 pub fn has_full_disk_access(home: &str) -> bool {
-    std::fs::File::open(Path::new(home).join("Library/Application Support/com.apple.TCC/TCC.db"))
-        .is_ok()
+    opens_any(&[
+        Path::new("/Library/Application Support/com.apple.TCC/TCC.db").into(),
+        Path::new("/Library/Preferences/com.apple.TimeMachine.plist").into(),
+        Path::new(home).join("Library/Application Support/com.apple.TCC/TCC.db"),
+        Path::new(home).join("Library/Safari/Bookmarks.plist"),
+        Path::new(home).join("Library/Safari/History.db"),
+        Path::new(home).join("Library/Messages/chat.db"),
+    ])
+}
+
+fn opens_any(files: &[std::path::PathBuf]) -> bool {
+    files.iter().any(|f| std::fs::File::open(f).is_ok())
 }
 
 /// Каталоги, чтение которых без полного доступа вызывает системные запросы или отказ.
@@ -390,4 +402,19 @@ pub fn working_dirs() -> Vec<(String, String)> {
             (!shell).then_some((cwd, name))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_open_file_is_enough_for_access() {
+        let f = std::env::temp_dir().join(format!("safer-open-{}", std::process::id()));
+        let gone = f.with_extension("gone");
+        std::fs::write(&f, "").unwrap();
+        assert!(opens_any(&[gone.clone(), f.clone()]));
+        assert!(!opens_any(&[gone]));
+        std::fs::remove_file(f).unwrap();
+    }
 }
