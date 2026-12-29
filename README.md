@@ -2,6 +2,10 @@
 
 Место на диске Mac под контролем. Приложение для macOS: показывает, чем занят диск, следит за ростом папок и убирает мусор. Rust и Tauri 2.
 
+Mac disk space under control: disk map, safe cleanup, growth alerts. macOS 13 or later, Apple silicon, 13 languages.
+
+[Скачать / Download](https://github.com/legostin/cull-desktop/releases/latest) · [Сайт](https://legostin.github.io/cull-desktop/ru/) · [Website](https://legostin.github.io/cull-desktop/)
+
 ## Команды
 
 ```bash

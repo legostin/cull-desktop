@@ -14,10 +14,14 @@ ID=${SIGN_AS:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Develo
 export APPLE_SIGNING_IDENTITY=$ID
 export TAURI_SIGNING_PRIVATE_KEY=$(<~/.config/space-safer/update.key)
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$(security find-generic-password -s "Space Safer: update key" -w)
+# Пути этого Mac не должны попасть в программу, которую скачивают другие.
+export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/src"
+export CARGO_TARGET_DIR=$PWD/target
 APP="target/release/bundle/macos/$NAME.app"
 OUT=release; rm -rf $OUT; mkdir $OUT
 pnpm tauri build --bundles app
 codesign --verify --deep --strict "$APP"
+if grep -rqaF "$HOME/" "$APP"; then echo "В сборке остались пути $HOME" >&2; exit 1; fi
 notarize() { xcrun notarytool submit "$1" --keychain-profile space-safer --wait }
 if [[ ${NOTARIZE:-1} == 1 ]]; then
   ditto -c -k --keepParent "$APP" $OUT/app.zip

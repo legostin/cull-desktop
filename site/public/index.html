@@ -8,7 +8,13 @@
 <meta property="og:type" content="website">
 <meta property="og:title" content="Cull Desktop: see what fills your Mac and clear it safely">
 <meta property="og:description" content="A small macOS app that maps your disk, explains every item it offers to remove, and warns you when a folder suddenly grows.">
-
+<meta property="og:url" content="https://legostin.github.io/cull-desktop/">
+<meta property="og:image" content="https://legostin.github.io/cull-desktop/og-en.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://legostin.github.io/cull-desktop/">
+<link rel="alternate" hreflang="en" href="https://legostin.github.io/cull-desktop/">
+<link rel="alternate" hreflang="ru" href="https://legostin.github.io/cull-desktop/ru/">
+<link rel="alternate" hreflang="x-default" href="https://legostin.github.io/cull-desktop/">
 <link rel="icon" href="icon.png">
 <script>
 try {
@@ -28,7 +34,7 @@ try {
   <main id="top" class="hero wide">
     <section class="say">
       <h1>See what fills your Mac, and what can safely go</h1>
-      <div><p>Cull Desktop maps the disk, explains every item it offers to remove, and warns you when a folder suddenly grows.</p><span class="get off">Download coming soon</span><p class="req">macOS 13 or later, Apple silicon</p></div>
+      <div><p>Cull Desktop maps the disk, explains every item it offers to remove, and warns you when a folder suddenly grows.</p><a class="get" href="https://github.com/legostin/cull-desktop/releases/latest">Download for macOS</a><p class="req">macOS 13 or later, Apple silicon, version 0.1.0</p></div>
     </section>
     <section class="demo" aria-label="Disk map with sample data">
       <div id="map"></div>
@@ -108,11 +114,11 @@ try {
   <div class="wide">
     <h2>After the first scan, it reads only what changed</h2>
     <dl><div><dt>22 s</dt><dd>first scan of 4.6 million files on the developer’s Mac</dd></div><div><dt>10 min</dt><dd>between checks of changed folders while the window is closed</dd></div><div><dt>13</dt><dd>interface languages</dd></div></dl>
-    <div class="fin"><p>The whole disk is read again once a week, or when macOS loses track of changes. To see everything, the app needs Full Disk Access: without it, macOS hides Documents, Downloads, Photos and some app data. The scan stays on your Mac: the app has no telemetry.</p><div><span class="get off">Download coming soon</span><p class="req">macOS 13 or later, Apple silicon</p></div></div>
+    <div class="fin"><p>The whole disk is read again once a week, or when macOS loses track of changes. To see everything, the app needs Full Disk Access: without it, macOS hides Documents, Downloads, Photos and some app data. The scan stays on your Mac: the app has no telemetry.</p><div><a class="get" href="https://github.com/legostin/cull-desktop/releases/latest">Download for macOS</a><p class="req">macOS 13 or later, Apple silicon, version 0.1.0</p></div></div>
   </div>
 </section>
 
-<footer class="wide"><p>Cull Desktop. Built with Rust and Tauri.</p><a href="ru/" lang="ru" data-lang="ru">Русский</a></footer>
+<footer class="wide"><p>Cull Desktop. Built with Rust and Tauri.</p><a href="https://github.com/legostin/cull-desktop">Source code on GitHub</a><a href="ru/" lang="ru" data-lang="ru">Русский</a></footer>
 <script>window.T = {"map":{"label":"Disk map with sample data","hint":"Orange can go, peach needs a look. Tap a block to see why.","sample":"All folders and sizes on this page are made up","clean":"Clean up {n}","done":"{n} moved to the Trash","doneHint":"The space is freed once you empty it. Until then, everything can go back.","back":"Put back","small":"Small files"},"tiles":{"deps":["Libraries of the shop-app project.","Comes back after installing packages."],"target":["Build results of the render-engine project.","Comes back with the next build."],"derived":["Xcode build results and index for Atlas.","Comes back with the next build."],"caches":["Temporary files of your apps.","The apps will recreate them."],"backup":["iPhone or iPad backup.","May be the only copy of the device’s data."],"models":["AI models downloaded with Ollama.","Large to download again."],"tree":["Separate working copy of a repository.","Uncommitted files: 3."]},"level":{"safe":"Safe","review":"Check first","blocked":"Locked"},"gb":"GB","dec":"."}</script>
 <script src="app.js"></script>
 </body>

@@ -8,7 +8,13 @@
 <meta property="og:type" content="website">
 <meta property="og:title" content="Cull Desktop: чем занят Mac и что можно удалить">
 <meta property="og:description" content="Небольшое приложение для macOS: показывает карту диска, объясняет каждую находку и предупреждает, когда папка резко выросла.">
-
+<meta property="og:url" content="https://legostin.github.io/cull-desktop/ru/">
+<meta property="og:image" content="https://legostin.github.io/cull-desktop/og-ru.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://legostin.github.io/cull-desktop/ru/">
+<link rel="alternate" hreflang="en" href="https://legostin.github.io/cull-desktop/">
+<link rel="alternate" hreflang="ru" href="https://legostin.github.io/cull-desktop/ru/">
+<link rel="alternate" hreflang="x-default" href="https://legostin.github.io/cull-desktop/">
 <link rel="icon" href="../icon.png">
 <script>
 try {
@@ -28,7 +34,7 @@ try {
   <main id="top" class="hero wide">
     <section class="say">
       <h1>Чем занят ваш Mac и что из этого можно удалить</h1>
-      <div><p>Cull Desktop рисует карту диска, объясняет каждую находку и предупреждает, когда папка резко выросла.</p><span class="get off">Скоро можно будет скачать</span><p class="req">macOS 13 и новее, Apple silicon</p></div>
+      <div><p>Cull Desktop рисует карту диска, объясняет каждую находку и предупреждает, когда папка резко выросла.</p><a class="get" href="https://github.com/legostin/cull-desktop/releases/latest">Скачать для macOS</a><p class="req">macOS 13 и новее, Apple silicon, версия 0.1.0</p></div>
     </section>
     <section class="demo" aria-label="Карта диска на вымышленных данных">
       <div id="map"></div>
@@ -108,11 +114,11 @@ try {
   <div class="wide">
     <h2>После первого сканирования читает только изменения</h2>
     <dl><div><dt>22 с</dt><dd>первое сканирование 4,6 млн файлов на Mac разработчика</dd></div><div><dt>10 мин</dt><dd>между проверками изменённых папок, пока окно закрыто</dd></div><div><dt>13</dt><dd>языков интерфейса</dd></div></dl>
-    <div class="fin"><p>Целиком диск перечитывается раз в неделю или если macOS потеряла список изменений. Чтобы видеть всё, нужен полный доступ к диску: без него macOS скрывает Документы, Загрузки, Фото и данные части программ. Результаты сканирования остаются на вашем Mac: телеметрии в приложении нет.</p><div><span class="get off">Скоро можно будет скачать</span><p class="req">macOS 13 и новее, Apple silicon</p></div></div>
+    <div class="fin"><p>Целиком диск перечитывается раз в неделю или если macOS потеряла список изменений. Чтобы видеть всё, нужен полный доступ к диску: без него macOS скрывает Документы, Загрузки, Фото и данные части программ. Результаты сканирования остаются на вашем Mac: телеметрии в приложении нет.</p><div><a class="get" href="https://github.com/legostin/cull-desktop/releases/latest">Скачать для macOS</a><p class="req">macOS 13 и новее, Apple silicon, версия 0.1.0</p></div></div>
   </div>
 </section>
 
-<footer class="wide"><p>Cull Desktop. Сделано на Rust и Tauri.</p><a href="../" lang="en" data-lang="en">English</a></footer>
+<footer class="wide"><p>Cull Desktop. Сделано на Rust и Tauri.</p><a href="https://github.com/legostin/cull-desktop">Исходный код на GitHub</a><a href="../" lang="en" data-lang="en">English</a></footer>
 <script>window.T = {"map":{"label":"Карта диска на вымышленных данных","hint":"Оранжевое можно удалить, бледное стоит проверить. Нажмите на блок, чтобы узнать почему.","sample":"Все папки и размеры на странице вымышлены","clean":"Очистить {n}","done":"В Корзине {n}","doneHint":"Место освободится, когда вы её очистите. До этого всё можно вернуть.","back":"Вернуть","small":"Мелкие файлы"},"tiles":{"deps":["Библиотеки проекта shop-app.","Вернутся после установки пакетов."],"target":["Результаты сборки проекта render-engine.","Вернутся при следующей сборке."],"derived":["Результаты сборки и индекс Xcode для Atlas.","Вернутся при следующей сборке."],"caches":["Временные файлы ваших программ.","Программы создадут их заново."],"backup":["Резервная копия iPhone или iPad.","Возможно, единственная копия данных устройства."],"models":["Модели ИИ, скачанные через Ollama.","Долго скачивать заново."],"tree":["Отдельная рабочая копия репозитория.","Незакоммиченных файлов: 3."]},"level":{"safe":"Можно удалить","review":"Проверьте","blocked":"Заблокировано"},"gb":"ГБ","dec":","}</script>
 <script src="../app.js"></script>
 </body>
