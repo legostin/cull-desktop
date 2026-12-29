@@ -1,4 +1,5 @@
 /** Находки: их виды, подсчёт без двойного счёта и удаление с подтверждением. */
+import { unlockButton } from "./copies";
 import { attempt, call, confirm, h, num, path, say, size, t, toast, type Msg } from "./lib";
 import type { Glyph } from "./kit";
 import type { Outcome } from "./shell";
@@ -32,7 +33,7 @@ export type Sure = Record<string, string[]>;
 export async function report(out: Outcome[], done: string, again?: (sure: Sure) => Promise<Outcome[] | undefined>): Promise<string[]> {
   const good = out.filter((o) => !o.error), held = out.filter((o) => o.error && o.soft.length && again), bad = out.filter((o) => o.error && !held.includes(o));
   if (good.length) toast(t(done, { size: size(good.reduce((a, o) => a + o.size, 0)) }));
-  if (bad.length) await confirm(t("clean.failed", { n: num(bad.length) }), h("ul", { class: "risky" }, bad.slice(0, 20).map((o) => h("li", null, path(o.path), ": ", say(o.error)))), "OK");
+  if (bad.length) await confirm(t("clean.failed", { n: num(bad.length) }), h("ul", { class: "risky" }, bad.slice(0, 20).map((o) => h("li", null, path(o.path), ": ", say(o.error), o.error!.code.startsWith("shield.") && [" ", unlockButton(o.path, o.error!, () => document.querySelector<HTMLDialogElement>("dialog[open]")?.close())]))), "OK");
   const gone = good.map((o) => o.path);
   if (held.length) {
     const shown = held.slice(0, 30);

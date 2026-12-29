@@ -1,6 +1,6 @@
 /** Где ещё есть копия и защищено ли место от удаления. */
 import { attempt, base_name, call, date, h, say, t, toast, type Msg } from "./lib";
-import type { Settings } from "./shell";
+import { show, type Settings } from "./shell";
 
 type Copies = { level: "yes" | "maybe" | "sync" | "no"; list: Msg[] };
 type Answer = [Copies, Msg | null];
@@ -41,12 +41,31 @@ export function copyTag(p: string, mtime: number) {
 }
 
 /** То же словами, для подробностей об одной папке. */
-export function copyNote(p: string) {
+export function copyNote(p: string, then?: () => unknown) {
   const box = h("p", { class: "copynote" }, "\u00a0");
-  ask(p).then(([c, held]) => box.replaceChildren(...[held, ...c.list].filter((m): m is Msg => !!m).map((m) => h("span", { class: m === held ? "held" : c.level }, text(m)))))
+  ask(p).then(([c, held]) => box.replaceChildren(...[held, ...c.list].filter((m): m is Msg => !!m).map((m) => h("span", { class: m === held ? "held" : c.level }, text(m), m === held && [" ", unlockButton(p, m, then)]))))
     .catch(() => box.remove());
   return box;
 }
+
+const inside = (p: string, dir: string) => p === dir || p.startsWith(dir + "/");
+/**
+ * Снимает защиту, которую поставил человек. Ключи, фото и базы защищены целым разделом,
+ * поэтому там открываем настройки, а не выключаем защиту для всего диска одной кнопкой.
+ */
+export async function unlock(p: string, held: Msg): Promise<boolean> {
+  if (held.code !== "shield.own") { show("settings/shield"); return false; }
+  const s = await attempt(() => call<Settings>("settings"));
+  if (!s) return false;
+  const off = s.shield.own.filter((x) => inside(p, x) || inside(x, p));
+  const done = await attempt(async () => { await call("set_shield", { shield: { ...s.shield, own: s.shield.own.filter((x) => !off.includes(x)) } }); return true; });
+  if (!done) return false;
+  forget();
+  toast(t("shield.off_done", { name: off.map(base_name).join(", ") }));
+  return true;
+}
+export const unlockButton = (p: string, held: Msg, then?: () => unknown) =>
+  h("button", { class: "link", onclick: async () => { if ((await unlock(p, held)) || held.code !== "shield.own") then?.(); } }, t(held.code === "shield.own" ? "shield.off" : "shield.open"));
 
 /** Добавляет папку в защищённые. */
 export async function protect(p: string) {

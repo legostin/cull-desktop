@@ -105,6 +105,8 @@ fn main() {
             commands::cloud_check,
             commands::cloud_back,
             commands::cloud_stop,
+            commands::cloud_jobs,
+            commands::cloud_dismiss,
             commands::google_link,
             commands::google_key,
             commands::google_connect,

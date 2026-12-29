@@ -58,6 +58,14 @@ impl Shield {
         None
     }
 
+    /// Лежит ли путь в защищённом месте. В отличие от `place`, папки над защищённым сюда не входят.
+    pub fn covers(&self, path: &str, home: &str) -> bool {
+        self.own.iter().any(|p| inside(path, p))
+            || path.strip_prefix(home).and_then(|r| r.strip_prefix('/')).is_some_and(|r| {
+                [(self.keys, KEYS), (self.photos, PHOTOS), (self.bases, BASES)].iter().any(|(on, list)| *on && list.iter().any(|p| inside(r, p)))
+            })
+    }
+
     /// То же по имени файла или папки, где бы они ни лежали.
     pub fn name(&self, name: &str) -> Option<&'static str> {
         let low = name.to_ascii_lowercase();

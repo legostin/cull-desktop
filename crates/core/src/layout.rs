@@ -20,16 +20,18 @@ pub struct Rect {
     pub dir: bool,
     /// 0 — обычное, 1 — на проверку, 2 — можно удалить.
     pub junk: u8,
+    /// Защищено само или лежит внутри защищённого.
+    pub held: bool,
 }
 
 const HEAD: f32 = 18.0;
 const LIMIT: usize = 4000;
 
-pub fn treemap(t: &Tree, root: u32, w: f32, h: f32, junk: &HashMap<u32, u8>, extra: &[(&'static str, u64)]) -> Vec<Rect> {
+pub fn treemap(t: &Tree, root: u32, w: f32, h: f32, junk: &HashMap<u32, u8>, extra: &[(&'static str, u64)], held: &dyn Fn(u32) -> bool) -> Vec<Rect> {
     let mut out: Vec<Rect> = Vec::new();
     // Идём вширь: если упрёмся в предел, пропадут самые глубокие, а не соседние.
-    let mut queue = std::collections::VecDeque::from([(root, -1i32, 0u8, [0.0, 0.0, w, h], 0u8)]);
-    while let Some((id, up, depth, [x, y, w, h], mark)) = queue.pop_front() {
+    let mut queue = std::collections::VecDeque::from([(root, -1i32, 0u8, [0.0, 0.0, w, h], 0u8, held(root))]);
+    while let Some((id, up, depth, [x, y, w, h], mark, kept)) = queue.pop_front() {
         let n = &t.nodes[id as usize];
         let extra = if up < 0 { extra } else { &[] };
         let mut kids: Vec<(u64, Option<u32>, Option<&'static str>)> = t
@@ -59,7 +61,8 @@ pub fn treemap(t: &Tree, root: u32, w: f32, h: f32, junk: &HashMap<u32, u8>, ext
                 continue;
             }
             let dir = c.is_some_and(|c| t.nodes[c as usize].is_dir());
-            let m = c.and_then(|c| junk.get(&c).copied()).unwrap_or(0).max(mark);
+            let safe = kept || c.is_some_and(held);
+            let m = if safe { 0 } else { c.and_then(|c| junk.get(&c).copied()).unwrap_or(0).max(mark) };
             out.push(Rect {
                 name: c.map(|c| t.name(c).to_string()).unwrap_or_default(),
                 tag,
@@ -72,10 +75,11 @@ pub fn treemap(t: &Tree, root: u32, w: f32, h: f32, junk: &HashMap<u32, u8>, ext
                 size,
                 dir,
                 junk: m,
+                held: safe,
             });
             if let Some(c) = c.filter(|_| dir && rw > 28.0 && rh > HEAD + 16.0) {
                 let inner = [rx + 2.0, ry + HEAD, rw - 4.0, rh - HEAD - 2.0];
-                queue.push_back((c, out.len() as i32 - 1, depth + 1, inner, m));
+                queue.push_back((c, out.len() as i32 - 1, depth + 1, inner, m, safe));
             }
         }
     }

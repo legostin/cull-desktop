@@ -40,6 +40,9 @@ export function cleanPage(at = ""): Page {
     h("div", { class: "under-top" }, seg(LEVELS, level, (l) => t(l === "all" ? "clean.all" : l === "safe" ? "map.safe" : "map.review"), (l) => { level = l; draw(); }), h("div", { class: "row" }, find, order.el)), body, bar);
   let items: Item[] = [];
   let big: Item[] = [];
+  /** Выбранное на момент открытия стоит первым. Дальше не меняется, чтобы строки не прыгали под курсором. */
+  let first: Set<string> | undefined;
+  const ahead = (a: Item, b: Item) => +first!.has(b.path) - +first!.has(a.path);
   const isFree = (i: Item) => i.level !== "blocked" && !i.busy;
   const isOn = (i: Item) => isFree(i) && (chosen.get(i.path) ?? i.picked);
   const tickAll = (v: Item[], label: string) => {
@@ -76,9 +79,9 @@ export function cleanPage(at = ""): Page {
   /** Крупные строки и одна общая для остальных. */
   const rows = (k: string, v: Item[], tick: boolean) => {
     const top = Math.max(1, ...v.map((i) => i.size)), key = "tail:" + k;
-    const heavy = new Set([...v].sort(by.size).slice(0, HEAD));
+    const heavy = new Set([...v].sort((a, b) => ahead(a, b) || by.size(a, b)).slice(0, HEAD));
     const fold = v.length > HEAD + 2 && !find.value;
-    const shown = order.sort(fold && !opened.has(key) ? v.filter((i) => heavy.has(i)) : v);
+    const shown = order.sort(fold && !opened.has(key) ? v.filter((i) => heavy.has(i)) : v).sort(ahead);
     const tail = fold ? v.filter((i) => !heavy.has(i)) : [];
     return listing([...shown.map((i) => row(i, top, tick)), tail.length > 0 && entry({
       lead: tick && tickAll(tail, t("clean.tail")), pic: badge("copies", "var(--muted)"), name: t(opened.has(key) ? "ui.less" : "clean.tail"), open: () => flip(key),
@@ -89,7 +92,7 @@ export function cleanPage(at = ""): Page {
     const y = body.scrollTop, q = find.value.trim().toLowerCase();
     const fits = (i: Item) => (level === "all" || i.level === level) && (!q || i.title.toLowerCase().includes(q) || i.path.toLowerCase().includes(q));
     const groups = [...ORDER.map((k) => [k, items.filter((i) => i.kind === k && fits(i)), true] as const), ["big_file", big.filter(fits), false] as const]
-      .filter((g) => g[1].length).sort((a, b) => sum(b[1]) - sum(a[1]));
+      .filter((g) => g[1].length).sort((a, b) => +b[1].some((i) => first!.has(i.path)) - +a[1].some((i) => first!.has(i.path)) || sum(b[1]) - sum(a[1]));
     const warn = low && now.st.low && h("div", { class: "notice low" }, badge("disk", "var(--bad)"), h("p", null, h("b", null, t("clean.low", { free: size(now.st.disk.free), size: size(sum(items.filter(isOn))) })), h("span", { class: "muted" }, t("clean.low_hint"))));
     body.replaceChildren(...(warn ? [warn] : []), ...(groups.length ? groups.map(([k, v, tick]) => {
       const isOpen = !!q || opened.has(k);
@@ -106,6 +109,7 @@ export function cleanPage(at = ""): Page {
   const run = (forever: boolean) => cleanItems(items.filter(isOn), forever, (on) => bar.classList.toggle("busy", on)).then(() => refresh());
   const refresh = () => guard(body, async () => {
     [items, big] = await Promise.all([call<Item[]>("junk"), call<Item[]>("big_files")]);
+    first ??= new Set(items.filter(isOn).map((i) => i.path));
     draw();
     if (at) body.querySelector(`[data-kind="${at}"]`)?.scrollIntoView({ block: "start" });
     at = "";

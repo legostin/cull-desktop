@@ -13,7 +13,7 @@ const toggle = (on: boolean, change: (on: boolean) => unknown, label: string) =>
 const opt = (name: string, hint: string | Node | null, control: Node | null | false) =>
   h("div", { class: "opt" }, h("span", null, name, typeof hint === "string" ? h("p", { class: "muted" }, hint) : hint), control);
 
-export function settingsPage(relabel: (lang: string) => Promise<unknown>): Page {
+export function settingsPage(relabel: (lang: string) => Promise<unknown>, at = ""): Page {
   const body = h("div", { class: "scroll form" });
   main.append(header(t("nav.settings"), false), body);
   const refresh = async () => {
@@ -52,6 +52,8 @@ export function settingsPage(relabel: (lang: string) => Promise<unknown>): Page 
         opt(t("set.rescan"), t("set.rescan_hint"), h("button", { disabled: now.st.scanning, onclick: () => call("rescan") }, t("set.rescan_do")))]),
       group(t("update.title"), false, [updateRow(), check("update")]));
     body.scrollTop = y;
+    if (at === "shield") [...body.querySelectorAll("h2, h3")].find((e) => e.textContent === t("shield.title"))?.scrollIntoView({ block: "start" });
+    at = "";
   };
   void refresh();
   return { refresh: () => {} };
@@ -65,8 +67,10 @@ function googleEditor() {
       text.textContent = t("google.in_browser");
       return keys.replaceChildren(h("button", { onclick: () => call("google_cancel") }, t("ui.cancel")));
     }
-    const g = await attempt(() => call<{ key: boolean; account: string | null }>("google_link"));
+    const g = await attempt(() => call<{ key: boolean; account: string | null } | null>("google_link"));
+    // Пустой ответ: Google Диск выключен в программе.
     if (!g) return;
+    row.hidden = false;
     text.textContent = g.account !== null ? t("google.on", { account: g.account }) : t(g.key ? "google.ready" : "google.hint");
     const pick = h("button", { class: g.key ? "link" : "", onclick: async () => {
       const p = await open({ multiple: false, filters: [{ name: "JSON", extensions: ["json"] }] });
@@ -76,8 +80,10 @@ function googleEditor() {
       ? [h("button", { onclick: async () => { await attempt(() => call("google_forget")); void draw(); } }, t("google.off"))]
       : g.key ? [pick, h("button", { class: "primary", onclick: async () => { void draw(true); await attempt(() => call("google_connect")); void draw(); } }, t("google.connect"))] : [pick]));
   };
+  const row = opt(t("google.title"), text, keys);
+  row.hidden = true;
   void draw();
-  return opt(t("google.title"), text, keys);
+  return row;
 }
 
 /** Автоочистка выключена, пока человек сам её не включит, и сразу видно, что она заберёт. */

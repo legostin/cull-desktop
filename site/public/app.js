@@ -94,3 +94,25 @@
   const ro = new ResizeObserver(draw);
   ro.observe(map);
 }
+
+// Записи программы идут, только пока их видно. Если человек просил меньше движения, ждём его нажатия.
+(() => {
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  const seen = new IntersectionObserver((all) => all.forEach(({ target: v, isIntersecting }) => {
+    if (!isIntersecting) v.pause();
+    else if (!v.dataset.off && !(calm.matches && !v.dataset.on)) v.play().catch(() => {});
+  }), { threshold: 0.35 });
+  for (const v of document.querySelectorAll(".clip video")) {
+    const b = v.parentElement.querySelector("button");
+    const face = () => { b.textContent = v.paused ? T.play : T.pause; };
+    v.controls = false;
+    b.hidden = false;
+    b.onclick = () => {
+      if (v.paused) { delete v.dataset.off; v.dataset.on = 1; v.play().catch(() => {}); }
+      else { v.dataset.off = 1; v.pause(); }
+    };
+    v.onplay = v.onpause = face;
+    face();
+    seen.observe(v);
+  }
+})();

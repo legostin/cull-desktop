@@ -46,6 +46,14 @@ try {
   </main>
 </div>
 
+<section class="band tour">
+  <div class="wide">
+    <div class="head"><h2>The whole disk on one map</h2><p>Open any folder, see what is inside and what can go.</p></div>
+    <figure class="clip"><video src="media/map-en.mp4" poster="media/map-en.jpg" width="1560" height="1050" muted loop playsinline controls preload="none" aria-label="Recording: the disk map in the app"></video>
+      <figcaption>Recorded in the app. Folders, projects and sizes are made up.<button type="button" hidden></button></figcaption></figure>
+  </div>
+</section>
+
 <section id="findings" class="band">
   <div class="wide">
     <div class="head"><h2>Every finding says what it is and what happens without it</h2><p>Safe items are ticked for you. Anything that might be the only copy waits for your decision.</p></div>
@@ -57,6 +65,8 @@ try {
       <div class="find"><h3>atlas → hotfix</h3><p>Git worktree, locked in git</p><p class="then">Cannot be selected until you unlock it</p><span class="tag blocked">Locked</span><b>2.4 GB</b></div>
     </div>
     <p class="also">It also finds app and package manager caches, logs, old installers in Downloads, Xcode archives and large files unchanged for 90 days.</p>
+    <figure class="clip"><video src="media/clean-en.mp4" poster="media/clean-en.jpg" width="1560" height="1050" muted loop playsinline controls preload="none" aria-label="Recording: cleaning up"></video>
+      <figcaption>Open a group, read why an item is safe, check the full list, then move it to the Trash.<button type="button" hidden></button></figcaption></figure>
   </div>
 </section>
 
@@ -74,6 +84,8 @@ try {
       </div>
       <div class="days" aria-hidden="true"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
     </figure>
+    <figure class="clip"><video src="media/growth-en.mp4" poster="media/growth-en.jpg" width="1560" height="1050" muted loop playsinline controls preload="none" aria-label="Recording: what changed"></video>
+      <figcaption>What grew in a day and in a week, and what inside the folder caused it.<button type="button" hidden></button></figcaption></figure>
   </div>
 </section>
 
@@ -92,6 +104,8 @@ try {
           <ul><li><i class="p0"></i>Session history <b>8 GB</b></li><li><i class="p1"></i>Worktrees <b>4 GB</b></li><li><i class="p2"></i>Other <b>2 GB</b></li></ul></div>
       </div>
     </div>
+    <figure class="clip"><video src="media/trees-en.mp4" poster="media/trees-en.jpg" width="1560" height="1050" muted loop playsinline controls preload="none" aria-label="Recording: removing finished worktrees"></video>
+      <figcaption>Finished worktrees go with one button. The ones with work in them stay.<button type="button" hidden></button></figcaption></figure>
   </div>
 </section>
 
@@ -119,7 +133,7 @@ try {
 </section>
 
 <footer class="wide"><p>Cull Desktop. Built with Rust and Tauri.</p><a href="https://github.com/legostin/cull-desktop">Source code on GitHub</a><a href="ru/" lang="ru" data-lang="ru">Русский</a></footer>
-<script>window.T = {"map":{"label":"Disk map with sample data","hint":"Orange can go, peach needs a look. Tap a block to see why.","sample":"All folders and sizes on this page are made up","clean":"Clean up {n}","done":"{n} moved to the Trash","doneHint":"The space is freed once you empty it. Until then, everything can go back.","back":"Put back","small":"Small files"},"tiles":{"deps":["Libraries of the shop-app project.","Comes back after installing packages."],"target":["Build results of the render-engine project.","Comes back with the next build."],"derived":["Xcode build results and index for Atlas.","Comes back with the next build."],"caches":["Temporary files of your apps.","The apps will recreate them."],"backup":["iPhone or iPad backup.","May be the only copy of the device’s data."],"models":["AI models downloaded with Ollama.","Large to download again."],"tree":["Separate working copy of a repository.","Uncommitted files: 3."]},"level":{"safe":"Safe","review":"Check first","blocked":"Locked"},"gb":"GB","dec":"."}</script>
+<script>window.T = {"map":{"label":"Disk map with sample data","hint":"Orange can go, peach needs a look. Tap a block to see why.","sample":"All folders and sizes on this page are made up","clean":"Clean up {n}","done":"{n} moved to the Trash","doneHint":"The space is freed once you empty it. Until then, everything can go back.","back":"Put back","small":"Small files"},"tiles":{"deps":["Libraries of the shop-app project.","Comes back after installing packages."],"target":["Build results of the render-engine project.","Comes back with the next build."],"derived":["Xcode build results and index for Atlas.","Comes back with the next build."],"caches":["Temporary files of your apps.","The apps will recreate them."],"backup":["iPhone or iPad backup.","May be the only copy of the device’s data."],"models":["AI models downloaded with Ollama.","Large to download again."],"tree":["Separate working copy of a repository.","Uncommitted files: 3."]},"level":{"safe":"Safe","review":"Check first","blocked":"Locked"},"gb":"GB","dec":".","play":"Play","pause":"Pause"}</script>
 <script src="app.js"></script>
 </body>
 </html>

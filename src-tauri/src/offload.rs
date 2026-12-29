@@ -1,4 +1,4 @@
-//! Выгрузка в облако: одна за раз, с прогрессом и отменой.
+//! Выгрузка в облако: несколько сразу, у каждой свой ход и своя отмена.
 use crate::state::App;
 use crate::{google, i18n, tidy};
 use block2::RcBlock;
@@ -8,18 +8,93 @@ use safer_core::clean::{self, Outcome};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use tauri::AppHandle;
+use serde::Serialize;
+use std::sync::{Arc, Mutex, Once};
+use tauri::{AppHandle, Emitter};
 use safer_core::cloud::{self, Moved, Place, Plan, Progress, Sent};
-use safer_core::guard::{Guard, How};
+use safer_core::guard::{inside, Guard, How};
 use safer_core::msg::Msg;
 use safer_core::pack::{self, Away};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
 use std::time::Duration;
 
-static BUSY: AtomicBool = AtomicBool::new(false);
-static STOP: AtomicBool = AtomicBool::new(false);
+/// Столько папок упаковываем одновременно: дальше диск только мешает сам себе. Отправка очереди не ждёт.
+const PACKERS: usize = 2;
+
+/// Одна выгрузка или возврат. Живёт здесь, а не в окне, поэтому окно можно закрыть и открыть снова.
+pub struct Job {
+    id: u32,
+    path: String,
+    back: bool,
+    stop: AtomicBool,
+    now: Mutex<(Progress, Option<End>)>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct End {
+    error: Option<Msg>,
+    /// Копия облака больше не занимает место на этом Mac.
+    released: bool,
+}
+
+/// Что видит окно.
+#[derive(Serialize, Clone)]
+pub struct View {
+    id: u32,
+    path: String,
+    back: bool,
+    end: Option<End>,
+    #[serde(flatten)]
+    now: Progress,
+}
+
+impl Job {
+    fn view(&self) -> View {
+        let now = self.now.lock().unwrap();
+        View { id: self.id, path: self.path.clone(), back: self.back, now: now.0.clone(), end: now.1.clone() }
+    }
+    fn stopped(&self) -> bool {
+        self.stop.load(Acquire)
+    }
+    fn on(&self) -> bool {
+        self.now.lock().unwrap().1.is_none()
+    }
+    fn step(&self, app: &AppHandle, p: &Progress) {
+        self.now.lock().unwrap().0 = p.clone();
+        let _ = app.emit("offload", self.view());
+    }
+}
+
+static JOBS: Mutex<Vec<Arc<Job>>> = Mutex::new(Vec::new());
+static NEXT: AtomicU32 = AtomicU32::new(1);
+static PACKING: Mutex<usize> = Mutex::new(0);
+
+/// Место среди тех, кто сейчас упаковывает.
+struct Turn;
+impl Turn {
+    fn wait(job: &Job, mut step: impl FnMut()) -> Result<Turn, Msg> {
+        loop {
+            {
+                let mut n = PACKING.lock().unwrap();
+                if *n < PACKERS {
+                    *n += 1;
+                    return Ok(Turn);
+                }
+            }
+            if job.stopped() {
+                return Err("cloud.cancelled".into());
+            }
+            step();
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+}
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *PACKING.lock().unwrap() -= 1;
+    }
+}
 
 /// Доля отправленного внутри одного файла: её публикует система, ту же показывает Finder.
 #[derive(Default)]
@@ -62,6 +137,10 @@ pub fn places(s: &App) -> Vec<Place> {
         Some(root) => vec![Place { id: "test".into(), name: "Test", account: None, root, free: Some(1_000_000_000), trouble: None }],
         None => {
             let mut v = cloud::places(&s.home);
+            if !google::ON {
+                v.retain(|p| p.id == "icloud");
+                return v;
+            }
             let say = |e: &Msg| {
                 let args: Vec<(&str, &str)> = e.args.iter().map(|(k, v)| (*k, v.as_str())).collect();
                 i18n::t(e.code, &args)
@@ -77,36 +156,68 @@ pub fn places(s: &App) -> Vec<Place> {
 }
 
 pub fn busy() -> bool {
-    BUSY.load(Acquire)
+    JOBS.lock().unwrap().iter().any(|j| j.on())
 }
 
-pub fn stop() {
-    STOP.store(true, Release);
+pub fn list() -> Vec<View> {
+    JOBS.lock().unwrap().iter().map(|j| j.view()).collect()
 }
 
-fn alone<T>(f: impl FnOnce() -> Result<T, Msg>) -> Result<T, Msg> {
-    if BUSY.swap(true, AcqRel) {
+pub fn stop(id: u32) {
+    if let Some(j) = JOBS.lock().unwrap().iter().find(|j| j.id == id) {
+        j.stop.store(true, Release);
+    }
+}
+
+/// Человек прочитал итог и убрал его.
+pub fn dismiss(id: u32) {
+    JOBS.lock().unwrap().retain(|j| j.id != id || j.on());
+}
+
+fn start(path: &str, back: bool) -> Result<Arc<Job>, Msg> {
+    let mut jobs = JOBS.lock().unwrap();
+    // Папка и то, что внутри неё, не могут уезжать порознь.
+    if jobs.iter().any(|j| j.on() && (inside(path, &j.path) || inside(&j.path, path))) {
         return Err("cloud.busy".into());
     }
-    STOP.store(false, Release);
-    let out = f();
-    BUSY.store(false, Release);
-    out
+    // Прошлый итог той же папки больше не нужен.
+    jobs.retain(|j| j.path != path);
+    let first = if back { "fetch" } else { "copy" };
+    let now = Mutex::new((Progress { stage: first, ..Default::default() }, None));
+    let job = Arc::new(Job { id: NEXT.fetch_add(1, Relaxed), path: path.into(), back, stop: AtomicBool::new(false), now });
+    jobs.push(job.clone());
+    Ok(job)
+}
+
+/// Ведёт работу до конца. Итог остаётся в списке, даже если внутри случилась паника.
+fn follow(app: &AppHandle, job: &Job, f: impl FnOnce() -> Result<bool, Msg>) {
+    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err(Msg::os("panic")));
+    let end = match out {
+        Ok(released) => End { error: None, released },
+        Err(e) => End { error: Some(e), released: false },
+    };
+    job.now.lock().unwrap_or_else(|e| e.into_inner()).1 = Some(end);
+    let _ = app.emit("offload", job.view());
 }
 
 /// `folder`: человек выбрал обычную папку вместо архива. `sure`: предупреждения, которые он уже прочитал.
-pub fn run(app: &AppHandle, s: &App, path: &str, place: &str, folder: bool, sure: &[String], step: impl FnMut(&Progress)) -> Result<Moved, Msg> {
-    alone(|| go(app, s, path, place, folder, sure, step))
+pub fn run(app: &AppHandle, s: &App, path: &str, place: &str, folder: bool, sure: &[String]) -> Result<(), Msg> {
+    let job = start(path, false)?;
+    follow(app, &job, || go(app, s, &job, place, folder, sure).map(|m| m.released));
+    Ok(())
 }
 
 /// Место для архива, пока он не уехал. Внутри бывают ключи из .env, поэтому папка закрыта от других людей.
 struct Room(PathBuf);
 impl Room {
-    fn new(s: &App) -> Room {
-        let r = Room(Path::new(&s.home).join("Library/Caches/app.spacesafer.desktop/pack"));
-        // Остаток прошлого раза, если программу закрыли посреди работы.
-        let _ = std::fs::remove_dir_all(&r.0);
-        r
+    fn new(s: &App, job: &Job) -> Room {
+        let all = Path::new(&s.home).join("Library/Caches/app.spacesafer.desktop/pack");
+        // Остаток прошлого раза, если программу закрыли посреди работы. Убираем один раз, до первой упаковки.
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            let _ = std::fs::remove_dir_all(&all);
+        });
+        Room(all.join(job.id.to_string()))
     }
 }
 impl Drop for Room {
@@ -155,7 +266,10 @@ pub fn check(s: &App, path: &str) -> Result<Plan, Msg> {
     Ok(source(s, path)?.2)
 }
 
-fn go(app: &AppHandle, s: &App, path: &str, place: &str, folder: bool, sure: &[String], mut step: impl FnMut(&Progress)) -> Result<Moved, Msg> {
+fn go(app: &AppHandle, s: &App, job: &Job, place: &str, folder: bool, sure: &[String]) -> Result<Moved, Msg> {
+    let path = job.path.as_str();
+    let step = |p: &Progress| job.step(app, p);
+    let steps = |stage, sent, total| Progress { stage, sent, total, files: 1, ..Default::default() };
     let place = places(s).into_iter().find(|p| p.id == place).ok_or(Msg::new("cloud.none"))?;
     let (ino, size, plan) = source(s, path)?;
     // Появилось то, о чём человек ещё не знал: пусть посмотрит снова.
@@ -175,15 +289,18 @@ fn go(app: &AppHandle, s: &App, path: &str, place: &str, folder: bool, sure: &[S
     let mut what = path.to_string();
     let mut parcel = None;
     if packed {
+        let turn = Turn::wait(job, || step(&steps("queue", 0, 0)))?;
+        step(&steps("pack", 0, size));
         let before = pack::look(src)?;
-        room = Room::new(s);
+        room = Room::new(s, job);
         let mut said = std::time::Instant::now();
-        let p = pack::pack(src, &before, &room.0, &|| STOP.load(Acquire), |stage, sent, total| {
+        let p = pack::pack(src, &before, &room.0, &|| job.stopped(), |stage, sent, total| {
             if said.elapsed() > Duration::from_millis(100) {
                 said = std::time::Instant::now();
-                step(&Progress { stage, sent, total, files: 1, ..Default::default() });
+                step(&steps(stage, sent, total));
             }
         })?;
+        drop(turn);
         if place.free.is_some_and(|f| f < p.len) {
             return Err("cloud.no_room".into());
         }
@@ -191,10 +308,10 @@ fn go(app: &AppHandle, s: &App, path: &str, place: &str, folder: bool, sure: &[S
         parcel = Some((before, p));
     }
     let mut m = if place.id == google::ID {
-        let stop = || STOP.load(Acquire);
+        let stop = || job.stopped();
         google::drive(&stop).ok_or(Msg::new("google.again"))?.send(&what, step)?
     } else {
-        through_folder(app, &what, &place, step)?
+        through_folder(app, job, &what, &place, step)?
     };
     // Облако подтвердило каждый файл. Только теперь трогаем оригинал, и только через Корзину.
     if let Some((before, _)) = &parcel {
@@ -217,7 +334,7 @@ fn go(app: &AppHandle, s: &App, path: &str, place: &str, folder: bool, sure: &[S
     Ok(m)
 }
 
-fn through_folder(app: &AppHandle, path: &str, place: &Place, mut step: impl FnMut(&Progress)) -> Result<Moved, Msg> {
+fn through_folder(app: &AppHandle, job: &Job, path: &str, place: &Place, mut step: impl FnMut(&Progress)) -> Result<Moved, Msg> {
     let began = std::time::Instant::now();
     let live = Live::default();
     let fake = pretend().is_some();
@@ -237,25 +354,27 @@ fn through_folder(app: &AppHandle, path: &str, place: &Place, mut step: impl FnM
         }
         step(&p);
     };
-    cloud::send(path, &place.root, ask, || std::thread::sleep(Duration::from_secs(1)), || STOP.load(Acquire), step)
+    cloud::send(path, &place.root, ask, || std::thread::sleep(Duration::from_secs(1)), || job.stopped(), step)
 }
 
 /// Возвращает выгруженное из архива в облаке на прежнее место. Архив в облаке остаётся.
-pub fn bring_back(app: &AppHandle, s: &App, id: i64, mut step: impl FnMut(&Progress)) -> Result<(), Msg> {
-    alone(|| {
-        let list = s.history.lock().unwrap().removed(i64::MAX).map_err(Msg::os)?;
-        let r = list.into_iter().find(|r| r.id == id && r.restored.is_none()).ok_or(Msg::new("journal.gone"))?;
-        let away = r.away.ok_or(Msg::new("journal.gone"))?;
+pub fn bring_back(app: &AppHandle, s: &App, id: i64) -> Result<(), Msg> {
+    let list = s.history.lock().unwrap().removed(i64::MAX).map_err(Msg::os)?;
+    let r = list.into_iter().find(|r| r.id == id && r.restored.is_none()).ok_or(Msg::new("journal.gone"))?;
+    let away = r.away.ok_or(Msg::new("journal.gone"))?;
+    let job = start(&r.path, true)?;
+    let step = |p: &Progress| job.step(app, p);
+    follow(app, &job, || {
         let to = Path::new(&r.path);
         if to.symlink_metadata().is_ok() {
             return Err("journal.taken".into());
         }
-        let stop = || STOP.load(Acquire);
+        let stop = || job.stopped();
         let room;
         let mut own = false;
         let file = if away.place == google::ID {
             let g = google::drive(&stop).ok_or(Msg::new("google.again"))?;
-            room = Room::new(s);
+            room = Room::new(s, &job);
             std::fs::create_dir_all(&room.0).map_err(Msg::os)?;
             let file = room.0.join("back.tar.gz");
             g.fetch(away.id.as_deref().ok_or("cloud.lost")?, &file, |sent, total, online| {
@@ -292,6 +411,8 @@ pub fn bring_back(app: &AppHandle, s: &App, id: i64, mut step: impl FnMut(&Progr
             // Скачивали только ради возврата: место снова освобождаем, архив остаётся в облаке.
             cloud::release(&file);
         }
-        s.history.lock().unwrap().set_restored(id, safer_core::now()).map_err(Msg::os)
-    })
+        s.history.lock().unwrap().set_restored(id, safer_core::now()).map_err(Msg::os)?;
+        Ok(false)
+    });
+    Ok(())
 }

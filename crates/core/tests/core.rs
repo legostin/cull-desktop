@@ -639,6 +639,21 @@ fn cloud_keeps_the_original_until_confirmed() {
     file(format!("{h}/app.tar.gz"), M);
     let m = cloud::send(&format!("{h}/app.tar.gz"), &root, |_| Sent::Done, || {}, || false, |_| {}).unwrap();
     assert!(m.to.ends_with("/app 2.tar.gz"));
+    // Два файла с одним именем, отправленные разом, не ложатся в один.
+    file(format!("{h}/one/same.bin"), M);
+    file(format!("{h}/two/same.bin"), 2 * M);
+    let both = std::sync::Barrier::new(2);
+    let to = std::thread::scope(|s| {
+        ["one", "two"].map(|d| {
+            let (both, src, root) = (&both, format!("{h}/{d}/same.bin"), &root);
+            s.spawn(move || {
+                both.wait();
+                cloud::send(&src, root, |_| Sent::Done, || {}, || false, |_| {}).unwrap()
+            })
+        }).map(|j| j.join().unwrap())
+    });
+    assert_ne!(to[0].to, to[1].to);
+    assert_eq!(to.map(|m| std::fs::metadata(m.to).unwrap().len()), [M as u64, 2 * M as u64]);
     assert_eq!(cloud::bring(Path::new(&m.to)), Ok(1.0));
     assert_eq!(cloud::bring(Path::new("/нет")).unwrap_err().code, "cloud.lost");
 }
@@ -790,6 +805,11 @@ fn guard_looks_again_before_deleting() {
         Ok(()) => vec![],
         Err(r) => { let mut v = vec![r.main.code]; v.extend(r.soft.iter().map(|m| m.code)); v }
     };
+    // Карта отмечает защищённое и всё внутри него, но не папки над ним.
+    let shield = Shield { own: vec![format!("{h}/dear")], ..Default::default() };
+    let covers = |p: &str| shield.covers(&format!("{h}{p}"), &h);
+    assert!(covers("/dear") && covers("/dear/x/y") && covers("/.ssh/id") && covers("/Pictures"));
+    assert!(!covers("") && !covers("/dearest") && !covers("/Library") && !covers("/.sshx"));
     let g = Guard::new(&h, Shield { own: vec![format!("{h}/dear")], ..Default::default() });
     let see = |p: &str| codes(g.check(&format!("{h}/{p}"), How::ALL, &[]));
 

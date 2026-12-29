@@ -20,6 +20,9 @@ function page(t) {
     ? `<a class="get" href="${esc(file)}">${t.download}</a>`
     : `<span class="get off">${t.soon}</span>`;
   const req = `<p class="req">${t.req}${file ? `, ${t.ver} ${esc(cfg.version)}` : ""}</p>`;
+  // Запись программы на вымышленных данных. Снимает её ui/demo/record.mjs. Без скрипта остаётся обложка и кнопка плеера.
+  const clip = (name) => `<figure class="clip"><video src="${t.base}media/${name}-${t.lang}.mp4" poster="${t.base}media/${name}-${t.lang}.jpg" width="1560" height="1050" muted loop playsinline controls preload="none" aria-label="${esc(t.clips[name][0])}"></video>
+      <figcaption>${t.clips[name][1]}<button type="button" hidden></button></figcaption></figure>`;
   const max = Math.max(...t.dev.agents.map((a) => a[1]));
   return `<!doctype html>
 <html lang="${t.lang}">
@@ -69,6 +72,13 @@ try {
   </main>
 </div>
 
+<section class="band tour">
+  <div class="wide">
+    <div class="head"><h2>${t.clips.h}</h2><p>${t.clips.p}</p></div>
+    ${clip("map")}
+  </div>
+</section>
+
 <section id="findings" class="band">
   <div class="wide">
     <div class="head"><h2>${t.find.h}</h2><p>${t.find.p}</p></div>
@@ -76,6 +86,7 @@ try {
       <div class="find"><h3>${name}</h3><p>${what}</p><p class="then">${then}</p><span class="tag ${level}">${t.level[level]}</span><b>${n(size)}</b></div>`).join("")}
     </div>
     <p class="also">${t.find.also}</p>
+    ${clip("clean")}
   </div>
 </section>
 
@@ -93,6 +104,7 @@ try {
       </div>
       <div class="days" aria-hidden="true">${t.grow.days.map((d) => `<span>${d}</span>`).join("")}</div>
     </figure>
+    ${clip("growth")}
   </div>
 </section>
 
@@ -109,6 +121,7 @@ try {
           <ul>${parts.map(([x, v], i) => `<li><i class="p${i}"></i>${x} <b>${n(v)}</b></li>`).join("")}</ul></div>`).join("")}
       </div>
     </div>
+    ${clip("trees")}
   </div>
 </section>
 
@@ -136,7 +149,7 @@ try {
 </section>
 
 <footer class="wide"><p>{app}. ${t.foot}</p>${repo ? `<a href="${esc(repo)}">${t.source}</a>` : ""}<a href="${t.otherHref}" lang="${t.other}" data-lang="${t.other}">${t.otherName}</a></footer>
-<script>window.T = ${JSON.stringify({ map: t.map, tiles: t.tiles, level: t.level, gb: t.gb, dec: t.dec }).replace(/</g, "\\u003c")}</script>
+<script>window.T = ${JSON.stringify({ map: t.map, tiles: t.tiles, level: t.level, gb: t.gb, dec: t.dec, play: t.clips.play, pause: t.clips.pause }).replace(/</g, "\\u003c")}</script>
 <script src="${t.base}app.js"></script>
 </body>
 </html>
@@ -150,7 +163,7 @@ fs.writeFileSync(path.join(out, ".nojekyll"), "");
 console.log("site/public готов" + (file ? "" : ", ссылки на загрузку ещё нет"));
 
 if (process.argv.includes("--serve")) {
-  const types = { html: "text/html; charset=utf-8", css: "text/css", js: "text/javascript", png: "image/png" };
+  const types = { html: "text/html; charset=utf-8", css: "text/css", js: "text/javascript", png: "image/png", jpg: "image/jpeg", mp4: "video/mp4" };
   http.createServer((q, r) => {
     let p = path.join(out, path.normalize(decodeURIComponent(new URL(q.url, "http://x").pathname)));
     if (p.endsWith("/")) p += "index.html";

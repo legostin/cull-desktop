@@ -6,7 +6,7 @@ import { report } from "./cleaning";
 import { copyNote, protect } from "./copies";
 import { kindsBar, outsideHint, outsideName, type Outside, type Share } from "./charts";
 
-type Rect = { name: string; tag: "system" | "hidden" | null; up: number; depth: number; x: number; y: number; w: number; h: number; size: number; dir: boolean; junk: number };
+type Rect = { name: string; tag: "system" | "hidden" | null; up: number; depth: number; x: number; y: number; w: number; h: number; size: number; dir: boolean; junk: number; held: boolean };
 type MapData = { path: string; size: number; rects: Rect[]; outside: Outside };
 type Child = { name: string; size: number; files: number; mtime: number; dir: boolean; denied: boolean; tag?: string };
 
@@ -28,7 +28,7 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
   stage.append(tip);
   root.replaceChildren(
     h("header", { class: "top", "data-tauri-drag-region": true }, h("div", null, h("h1", { "data-tauri-drag-region": true }, t("nav.map")), h("p", { class: "muted" }, t("hint.map"))),
-      h("div", { class: "key" }, h("i", { class: "k2" }), t("map.safe"), h("i", { class: "k1" }), t("map.review"), h("i", { class: "k0" }), t("map.rest"))),
+      h("div", { class: "key" }, h("i", { class: "k2" }), t("map.safe"), h("i", { class: "k1" }), t("map.review"), h("i", { class: "k0" }), t("map.rest"), h("i", { class: "k3" }), t("shield.tag"))),
     h("div", { class: "under-top" }, crumbs),
     h("div", { class: "mapwrap" }, stage, side));
 
@@ -41,6 +41,20 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
   const label = (q: Rect) => (q.tag ? outsideName(q.tag) : q.name || t("map.small"));
   const css = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
+  /** Косая штриховка: защищённое видно и там, где не помещаются ни имя, ни замок. */
+  function hatch(g: CanvasRenderingContext2D, color: string) {
+    const r = window.devicePixelRatio, n = Math.round(8 * r);
+    const c = new OffscreenCanvas(n, n), p = c.getContext("2d")!;
+    p.strokeStyle = color;
+    p.globalAlpha = 0.3;
+    p.lineWidth = 1.5 * r;
+    for (const d of [-n, 0, n]) { p.beginPath(); p.moveTo(d, n); p.lineTo(d + n, 0); p.stroke(); }
+    const out = g.createPattern(c, "repeat")!;
+    out.setTransform(new DOMMatrix().scale(1 / r));
+    return out;
+  }
+  const LOCK = new Path2D("M2 5h7v5.500H2zM3.500 5V3.500a2 2 0 0 1 4 0V5");
+
   function paint() {
     if (!data) return;
     const r = window.devicePixelRatio;
@@ -49,6 +63,7 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
     g.clearRect(0, 0, canvas.width, canvas.height);
     const shades = [0, 1, 2, 3].map((i) => css(`--m${i}`));
     const [safe, review, ink, inkOn, line] = ["--junk2", "--junk1", "--ink", "--on-junk", "--focus"].map(css);
+    const held = hatch(g, ink);
     g.textBaseline = "middle";
     data.rects.forEach((q, i) => {
       g.fillStyle = q.tag ? css(`--${q.tag}`) : q.junk === 2 ? safe : q.junk === 1 ? review : shades[Math.min(q.depth, 3)];
@@ -56,6 +71,9 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
       g.beginPath();
       g.roundRect(x, y, w, hh, Math.min(q.depth ? 6 : 10, w / 4, hh / 4));
       g.fill();
+      // Внутри защищённой папки штриховка уже есть, второй раз она только темнит.
+      const lock = q.held && !(q.up >= 0 && data!.rects[q.up].held);
+      if (q.held) { g.fillStyle = held; g.fill(); }
       if (i === hover || (picked && full(i) === picked)) {
         g.strokeStyle = line;
         g.lineWidth = 2;
@@ -66,12 +84,21 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
         g.fillStyle = q.junk ? inkOn : ink;
         g.font = `${q.dir && q.depth === 0 ? 600 : 400} 11px -apple-system, sans-serif`;
         let s = name;
-        const room = w - 10;
+        const from = lock ? 18 : 5;
+        if (lock) {
+          g.save();
+          g.translate(x + 4, y + 3.5);
+          g.strokeStyle = ink;
+          g.lineWidth = 1.3;
+          g.stroke(LOCK);
+          g.restore();
+        }
+        const room = w - from - 5;
         const full_w = g.measureText(s).width;
         if (full_w > room) s = s.slice(0, Math.max(1, Math.floor((s.length * room) / full_w) - 1)) + "…";
-        g.fillText(s, x + 5, y + 9.5);
+        g.fillText(s, x + from, y + 9.5);
         const z = size(q.size);
-        if (g.measureText(s).width + g.measureText(z).width + 18 < w) {
+        if (g.measureText(s).width + g.measureText(z).width + from + 13 < w) {
           g.globalAlpha = 0.7;
           g.textAlign = "right";
           g.fillText(z, x + w - 5, y + 9.5);
@@ -132,7 +159,7 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
     const q = data?.rects.findIndex((_, i) => full(i) === p) ?? -1;
     const bytes = p === data?.path ? data.size : q >= 0 ? data!.rects[q].size : d.kinds.reduce((a, k) => a + k.size, 0);
     const top = d.children[0]?.size || 1;
-    const copy = p !== data?.path && p !== "/" ? copyNote(p) : undefined;
+    const copy = p !== data?.path && p !== "/" ? copyNote(p, () => void load()) : undefined;
     side.replaceChildren(
       h("h2", null, h("bdi", null, p === "/" ? t("map.disk") : base_name(p))),
       figure(bytes),
@@ -141,7 +168,7 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
       h("div", { class: "row" },
         p !== current && d.children.length > 0 && h("button", { class: "primary", onclick: () => enter(p) }, t("map.open")),
         p !== current && h("button", { onclick: () => trash(p, bytes) }, t("ui.trash")),
-        p !== current && act("cloud", t("cloud.send"), () => offload(p, bytes)), p !== current ? [act("lock", t("shield.put"), () => protect(p)), reveal(p)] : h("button", { onclick: () => attempt(() => call("reveal", { path: p })) }, t("ui.reveal"))),
+        p !== current && act("cloud", t("cloud.send"), () => offload(p, bytes)), p !== current ? [!(q >= 0 && data!.rects[q].held) && act("lock", t("shield.put"), async () => { await protect(p); await load(); }), reveal(p)] : h("button", { onclick: () => attempt(() => call("reveal", { path: p })) }, t("ui.reveal"))),
       d.children.length > 0 && kindsBar(d.kinds, p === data?.path ? data.outside : []) || "",
       d.children.length > 1 ? h("div", { class: "row between" }, h("h3", null, t("map.inside")), order.el) : "",
       h("ol", { class: "list" }, order.sort([...d.children, ...(p === data?.path ? data.outside : []).map(([tag, bytes]) => ({ name: outsideName(tag), size: bytes, files: 0, mtime: 0, dir: false, denied: false, tag }))]).slice(0, 60).map((c) =>
@@ -178,7 +205,7 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
     tip.hidden = i < 0;
     if (i < 0) return;
     const q = data!.rects[i];
-    tip.replaceChildren(h("b", null, size(q.size)), h("bdi", { dir: "ltr" }, q.name ? short(full(i)) : label(q)));
+    tip.replaceChildren(h("b", null, size(q.size)), h("bdi", { dir: "ltr" }, q.name ? short(full(i)) : label(q)), q.held ? h("span", null, t("shield.tag")) : "");
     const b = canvas.getBoundingClientRect();
     tip.style.left = Math.min(e.clientX - b.left + 14, b.width - tip.offsetWidth - 4) + "px";
     tip.style.top = Math.min(e.clientY - b.top + 16, b.height - tip.offsetHeight - 4) + "px";

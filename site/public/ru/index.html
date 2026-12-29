@@ -46,6 +46,14 @@ try {
   </main>
 </div>
 
+<section class="band tour">
+  <div class="wide">
+    <div class="head"><h2>Весь диск на одной карте</h2><p>Откройте любую папку и посмотрите, что в ней лежит и что можно убрать.</p></div>
+    <figure class="clip"><video src="../media/map-ru.mp4" poster="../media/map-ru.jpg" width="1560" height="1050" muted loop playsinline controls preload="none" aria-label="Запись: карта диска в программе"></video>
+      <figcaption>Запись из программы. Папки, проекты и размеры вымышлены.<button type="button" hidden></button></figcaption></figure>
+  </div>
+</section>
+
 <section id="findings" class="band">
   <div class="wide">
     <div class="head"><h2>У каждой находки написано, что это и что будет без неё</h2><p>Безопасное уже отмечено. Всё, что может оказаться единственной копией, ждёт вашего решения.</p></div>
@@ -57,6 +65,8 @@ try {
       <div class="find"><h3>atlas → hotfix</h3><p>Git worktree, заблокирован в git</p><p class="then">Отметить нельзя, пока вы его не разблокируете</p><span class="tag blocked">Заблокировано</span><b>2,4 ГБ</b></div>
     </div>
     <p class="also">Ещё находит кеши программ и менеджеров пакетов, журналы, старые установщики в Загрузках, архивы Xcode и большие файлы, которые не менялись 90 дней.</p>
+    <figure class="clip"><video src="../media/clean-ru.mp4" poster="../media/clean-ru.jpg" width="1560" height="1050" muted loop playsinline controls preload="none" aria-label="Запись: очистка"></video>
+      <figcaption>Раскрываете группу, читаете, почему это можно удалить, проверяете полный список и отправляете в Корзину.<button type="button" hidden></button></figcaption></figure>
   </div>
 </section>
 
@@ -74,6 +84,8 @@ try {
       </div>
       <div class="days" aria-hidden="true"><span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span></div>
     </figure>
+    <figure class="clip"><video src="../media/growth-ru.mp4" poster="../media/growth-ru.jpg" width="1560" height="1050" muted loop playsinline controls preload="none" aria-label="Запись: что изменилось"></video>
+      <figcaption>Что выросло за день и за неделю и из-за чего внутри папки.<button type="button" hidden></button></figcaption></figure>
   </div>
 </section>
 
@@ -92,6 +104,8 @@ try {
           <ul><li><i class="p0"></i>История сессий <b>8 ГБ</b></li><li><i class="p1"></i>Worktrees <b>4 ГБ</b></li><li><i class="p2"></i>Остальное <b>2 ГБ</b></li></ul></div>
       </div>
     </div>
+    <figure class="clip"><video src="../media/trees-ru.mp4" poster="../media/trees-ru.jpg" width="1560" height="1050" muted loop playsinline controls preload="none" aria-label="Запись: уборка законченных worktrees"></video>
+      <figcaption>Законченные worktrees уходят одной кнопкой. Те, в которых есть работа, остаются.<button type="button" hidden></button></figcaption></figure>
   </div>
 </section>
 
@@ -119,7 +133,7 @@ try {
 </section>
 
 <footer class="wide"><p>Cull Desktop. Сделано на Rust и Tauri.</p><a href="https://github.com/legostin/cull-desktop">Исходный код на GitHub</a><a href="../" lang="en" data-lang="en">English</a></footer>
-<script>window.T = {"map":{"label":"Карта диска на вымышленных данных","hint":"Оранжевое можно удалить, бледное стоит проверить. Нажмите на блок, чтобы узнать почему.","sample":"Все папки и размеры на странице вымышлены","clean":"Очистить {n}","done":"В Корзине {n}","doneHint":"Место освободится, когда вы её очистите. До этого всё можно вернуть.","back":"Вернуть","small":"Мелкие файлы"},"tiles":{"deps":["Библиотеки проекта shop-app.","Вернутся после установки пакетов."],"target":["Результаты сборки проекта render-engine.","Вернутся при следующей сборке."],"derived":["Результаты сборки и индекс Xcode для Atlas.","Вернутся при следующей сборке."],"caches":["Временные файлы ваших программ.","Программы создадут их заново."],"backup":["Резервная копия iPhone или iPad.","Возможно, единственная копия данных устройства."],"models":["Модели ИИ, скачанные через Ollama.","Долго скачивать заново."],"tree":["Отдельная рабочая копия репозитория.","Незакоммиченных файлов: 3."]},"level":{"safe":"Можно удалить","review":"Проверьте","blocked":"Заблокировано"},"gb":"ГБ","dec":","}</script>
+<script>window.T = {"map":{"label":"Карта диска на вымышленных данных","hint":"Оранжевое можно удалить, бледное стоит проверить. Нажмите на блок, чтобы узнать почему.","sample":"Все папки и размеры на странице вымышлены","clean":"Очистить {n}","done":"В Корзине {n}","doneHint":"Место освободится, когда вы её очистите. До этого всё можно вернуть.","back":"Вернуть","small":"Мелкие файлы"},"tiles":{"deps":["Библиотеки проекта shop-app.","Вернутся после установки пакетов."],"target":["Результаты сборки проекта render-engine.","Вернутся при следующей сборке."],"derived":["Результаты сборки и индекс Xcode для Atlas.","Вернутся при следующей сборке."],"caches":["Временные файлы ваших программ.","Программы создадут их заново."],"backup":["Резервная копия iPhone или iPad.","Возможно, единственная копия данных устройства."],"models":["Модели ИИ, скачанные через Ollama.","Долго скачивать заново."],"tree":["Отдельная рабочая копия репозитория.","Незакоммиченных файлов: 3."]},"level":{"safe":"Можно удалить","review":"Проверьте","blocked":"Заблокировано"},"gb":"ГБ","dec":",","play":"Включить","pause":"Пауза"}</script>
 <script src="../app.js"></script>
 </body>
 </html>

@@ -81,6 +81,9 @@ input.switch:checked { background: var(--accent); }
 input.switch:checked::before { translate: 16px 0; }
 [dir=rtl] input.switch:checked::before { translate: -16px 0; }
 progress { width: 100%; height: 6px; accent-color: var(--accent); }
+progress[value] { appearance: none; }
+progress[value]::-webkit-progress-bar { background: var(--free); border-radius: 3px; overflow: hidden; }
+progress[value]::-webkit-progress-value { background: var(--accent); border-radius: 3px; transition: width .3s; }
 .seg { display: inline-flex; background: var(--fill); border-radius: 999px; padding: 2px; }
 .seg button { background: none; min-height: 24px; padding: 0 12px; font-weight: 500; }
 .seg button[aria-pressed=true] { background: var(--sheet); box-shadow: 0 1px 3px rgb(0 0 0 / .16); font-weight: 600; }
@@ -107,7 +110,7 @@ progress { width: 100%; height: 6px; accent-color: var(--accent); }
 .nav button.on .ico { color: var(--accent); }
 @media (prefers-color-scheme: dark) { .nav button.on .ico { color: #6fb0ff; } }
 .nav .first { margin-top: 14px; }
-.bin { margin-top: auto; }
+.bins { margin-top: auto; }
 .nav button, .bin { overflow-wrap: anywhere; }
 .bin .n { margin-inline-start: auto; flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .bin .n .ico { display: block; width: 16px; height: 16px; color: var(--muted); }
@@ -245,6 +248,7 @@ summary::-webkit-details-marker { display: none; }
 .key { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .key i { width: 12px; height: 12px; border-radius: 4px; margin-inline-start: 10px; }
 .k2 { background: var(--junk2); } .k1 { background: var(--junk1); } .k0 { background: var(--m2); }
+.k3 { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--ink), transparent 60%) 0 1.5px, var(--m2) 1.5px 4px); }
 .under-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: -4px 0 12px; flex: none; }
 .mapwrap { display: grid; grid-template-columns: minmax(0, 1fr) 288px; gap: 14px; flex: 1; min-height: 0; padding-bottom: 20px; }
 .stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; direction: ltr; border-radius: 12px; }
@@ -327,7 +331,12 @@ dialog h2 { font-size: 17px; line-height: 23px; }
 .toast { position: fixed; bottom: 28px; left: 50%; translate: -50% 0; background: var(--ink); color: var(--bg); border-radius: 999px; padding: 9px 18px; z-index: 9; max-width: 70vw; box-shadow: var(--float); animation: rise .2s ease-out; }
 .toast.bad { background: #b92627; color: #fff; border-radius: 14px; }
 @keyframes rise { from { translate: -50% 12px; opacity: 0; } }
-.sending { position: fixed; inset-inline-end: 24px; bottom: 24px; width: 340px; padding: 14px 16px; border-radius: 14px; background: var(--sheet); box-shadow: var(--float); z-index: 5; display: grid; gap: 6px; }
+.sending { position: fixed; inset-inline-start: 252px; bottom: 20px; width: 380px; max-height: 60vh; overflow: auto; padding: 4px 16px; border-radius: 14px; background: var(--sheet); box-shadow: var(--float); z-index: 5; }
+.sending[hidden], .job [hidden], .jobs[hidden] { display: none; }
+.job { display: grid; gap: 6px; padding: 12px 0; }
+.job + .job { border-top: 1px solid var(--line); }
+.job p { font-variant-numeric: tabular-nums; }
+.job progress { width: 100%; }
 .wait { margin: auto; width: 420px; text-align: center; display: grid; gap: 12px; justify-items: center; }
 .track { width: 100%; height: 10px; border-radius: 5px; background: var(--free); overflow: hidden; }
 .track i { display: block; height: 100%; width: 0; border-radius: 5px; background: var(--accent); transition: width .2s; }

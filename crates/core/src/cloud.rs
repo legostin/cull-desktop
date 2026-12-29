@@ -7,6 +7,7 @@ use crate::tree::*;
 use serde::Serialize;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// Папка, которую создаём в облаке.
 pub const FOLDER: &str = crate::NAME;
@@ -256,7 +257,7 @@ pub(crate) fn walk(src: &Path) -> Result<Walk, Msg> {
 }
 
 /// Свободное имя: чужие файлы в облаке не перезаписываем.
-fn vacant(dir: &Path, name: &str) -> PathBuf {
+fn vacant(dir: &Path, name: &str, taken: &[PathBuf]) -> PathBuf {
     let (stem, ext) = match name.strip_suffix(".tar.gz").map(|s| (s, "tar.gz")).or(name.rsplit_once('.')) {
         Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
         _ => (name, String::new()),
@@ -264,10 +265,27 @@ fn vacant(dir: &Path, name: &str) -> PathBuf {
     let mut n = 1;
     loop {
         let p = dir.join(if n == 1 { name.to_string() } else { format!("{stem} {n}{ext}") });
-        if std::fs::symlink_metadata(&p).is_err() {
+        if !taken.contains(&p) && std::fs::symlink_metadata(&p).is_err() {
             return p;
         }
         n += 1;
+    }
+}
+
+/// Имена, занятые другими выгрузками. Без этого два архива с одним именем, начатые разом, легли бы в один файл.
+static TAKEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+struct Claim(PathBuf);
+impl Claim {
+    fn new(dir: &Path, name: &str) -> Claim {
+        let mut taken = TAKEN.lock().unwrap();
+        let p = vacant(dir, name, &taken);
+        taken.push(p.clone());
+        Claim(p)
+    }
+}
+impl Drop for Claim {
+    fn drop(&mut self) {
+        TAKEN.lock().unwrap().retain(|p| *p != self.0);
     }
 }
 
@@ -290,7 +308,8 @@ pub fn send(
     }
     let base = Path::new(root).join(FOLDER);
     std::fs::create_dir_all(&base).map_err(Msg::os)?;
-    let to = vacant(&base, &name);
+    let claim = Claim::new(&base, &name);
+    let to = claim.0.clone();
     let at = |rel: &Path| if rel.as_os_str().is_empty() { to.clone() } else { to.join(rel) };
     let mut p = Progress { stage: "copy", total, files: files.len(), ..Default::default() };
     step(&p);

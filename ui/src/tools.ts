@@ -100,7 +100,7 @@ export function journalPage(main: HTMLElement, top: Top): Page {
             toast(t("journal.done"));
           } catch (e) {
             // Корзину уже очистили, но архив лежит в облаке.
-            if (r.away && ["journal.gone", "journal.no_access"].includes((e as Msg).code)) await bringBack(r.path, r.id);
+            if (r.away && ["journal.gone", "journal.no_access"].includes((e as Msg).code)) await bringBack(r.id);
             else toast(say(e as Msg), true);
           }
           void refresh();

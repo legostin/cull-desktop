@@ -23,6 +23,14 @@ export const en = {
     models: ["AI models downloaded with Ollama.", "Large to download again."],
     tree: ["Separate working copy of a repository.", "Uncommitted files: 3."],
   },
+  clips: {
+    h: "The whole disk on one map", p: "Open any folder, see what is inside and what can go.",
+    play: "Play", pause: "Pause",
+    map: ["Recording: the disk map in the app", "Recorded in the app. Folders, projects and sizes are made up."],
+    clean: ["Recording: cleaning up", "Open a group, read why an item is safe, check the full list, then move it to the Trash."],
+    growth: ["Recording: what changed", "What grew in a day and in a week, and what inside the folder caused it."],
+    trees: ["Recording: removing finished worktrees", "Finished worktrees go with one button. The ones with work in them stay."],
+  },
   find: {
     h: "Every finding says what it is and what happens without it",
     p: "Safe items are ticked for you. Anything that might be the only copy waits for your decision.",
@@ -100,6 +108,14 @@ export const ru = {
     backup: ["Резервная копия iPhone или iPad.", "Возможно, единственная копия данных устройства."],
     models: ["Модели ИИ, скачанные через Ollama.", "Долго скачивать заново."],
     tree: ["Отдельная рабочая копия репозитория.", "Незакоммиченных файлов: 3."],
+  },
+  clips: {
+    h: "Весь диск на одной карте", p: "Откройте любую папку и посмотрите, что в ней лежит и что можно убрать.",
+    play: "Включить", pause: "Пауза",
+    map: ["Запись: карта диска в программе", "Запись из программы. Папки, проекты и размеры вымышлены."],
+    clean: ["Запись: очистка", "Раскрываете группу, читаете, почему это можно удалить, проверяете полный список и отправляете в Корзину."],
+    growth: ["Запись: что изменилось", "Что выросло за день и за неделю и из-за чего внутри папки."],
+    trees: ["Запись: уборка законченных worktrees", "Законченные worktrees уходят одной кнопкой. Те, в которых есть работа, остаются."],
   },
   find: {
     h: "У каждой находки написано, что это и что будет без неё",

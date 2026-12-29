@@ -1,5 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { glyph, sorter, by, type Glyph } from "./kit";
+import { jobsButton, watchJobs } from "./cloud";
 import { attempt, call, confirm, h, loadLang, num, say, setHome, size, t, toast } from "./lib";
 import { accessPage, guideWindow } from "./access";
 import { homePage, changesPage } from "./home";
@@ -15,7 +16,7 @@ type Name = (typeof PAGES)[number] | "dupes" | "journal" | "access";
 const back = (title: string, hint: string, tools: Node[] = []) => header(title, hint, tools, () => show("clean"));
 const DRAW: Record<Name, (at: string) => Page> = {
   home: homePage, changes: changesPage, map: () => mapPage(main, now.st.home, () => now.st.full_access), clean: cleanPage, agents: agentsPage, apps: appsPage,
-  repos: reposPage, folders: foldersPage, settings: () => settingsPage(relabel), access: accessPage,
+  repos: reposPage, folders: foldersPage, settings: (at) => settingsPage(relabel, at), access: accessPage,
   dupes: () => dupesPage(main, (tools) => back(t("dupes.title"), t("dupes.hint"), tools)), journal: () => journalPage(main, (tools) => back(t("journal.title"), t("hint.journal"), tools)),
 };
 
@@ -97,7 +98,8 @@ async function start() {
   await loadLang((await call<Settings>("settings")).lang_now);
   if (location.hash.startsWith("#helper")) return guideWindow(app, appIcon);
   await update();
-  app.replaceChildren(h("div", { class: "rail" }, h("div", { class: "lights", "data-tauri-drag-region": true }), nav, bin, foot), main);
+  app.replaceChildren(h("div", { class: "rail" }, h("div", { class: "lights", "data-tauri-drag-region": true }), nav, h("div", { class: "bins" }, jobsButton, bin), foot), main);
+  await watchJobs();
   show(location.hash.slice(1));
   let last = 0, timer = 0;
   // Обновления приходят пачками: страницу перерисовываем не чаще раза в три секунды.

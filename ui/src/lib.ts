@@ -46,6 +46,11 @@ export function size(b: number): string {
 export const delta = (b: number) => (b > 0 ? "+" : b < 0 ? "−" : "") + size(Math.abs(b));
 export const date = (ts: number, o: Intl.DateTimeFormatOptions = { day: "numeric", month: "short" }) =>
   new Intl.DateTimeFormat(loc, o).format(ts * 1000);
+/** Длительность одной крупной единицей: «40 с», «6 мин», «2 ч». */
+export function span(sec: number): string {
+  const [v, unit] = sec < 60 ? [Math.max(1, sec), "second"] : sec < 3600 ? [sec / 60, "minute"] : [sec / 3600, "hour"];
+  return new Intl.NumberFormat(loc, { style: "unit", unit, unitDisplay: "short", maximumFractionDigits: unit === "hour" && v < 10 ? 1 : 0 }).format(v);
+}
 export function ago(ts: number): string {
   if (!ts) return "—";
   const s = Date.now() / 1000 - ts;

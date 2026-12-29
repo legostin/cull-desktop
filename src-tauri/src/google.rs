@@ -8,6 +8,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::*};
 use std::time::Duration;
 
+/// Google Диск пока выключен: его нет ни в списке облаков, ни в настройках. Чтобы вернуть, поставьте true
+/// и упомяните его снова в «cloud.none» (locales) и README. Уже выгруженное из журнала возвращается и так.
+pub const ON: bool = false;
 pub const ID: &str = "google-api";
 const SERVICE: &str = if cfg!(debug_assertions) { "Space Safer Test: Google Drive" } else { "Space Safer: Google Drive" };
 

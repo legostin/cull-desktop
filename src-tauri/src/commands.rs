@@ -100,10 +100,12 @@ pub async fn treemap(s: State<'_, Shared>, path: String, w: f32, h: f32) -> Resu
             .filter_map(|i| t.find(&i.path).map(|n| (n, if i.level == Level::Safe { 2 } else { 1 })))
             .collect();
         let outside = if id == 0 { outside } else { vec![] };
+        let shield = s.shield();
+        let held = |i: u32| shield.name(t.name(i)).is_some() || shield.covers(&t.path(i), &s.home);
         Ok(Map {
             path: t.path(id),
             size: t.nodes[id as usize].size + outside.iter().map(|o| o.1).sum::<u64>(),
-            rects: layout::treemap(&t, id, w.clamp(50.0, 8000.0), h.clamp(50.0, 8000.0), &marks, &outside),
+            rects: layout::treemap(&t, id, w.clamp(50.0, 8000.0), h.clamp(50.0, 8000.0), &marks, &outside, &held),
             outside,
         })
     })
@@ -380,12 +382,10 @@ pub async fn cloud_places(s: State<'_, Shared>) -> Result<Vec<safer_core::cloud:
 }
 
 #[tauri::command]
-pub async fn cloud_send(app: AppHandle, s: State<'_, Shared>, path: String, place: String, folder: bool, sure: Vec<String>) -> Result<safer_core::cloud::Moved, Msg> {
+pub async fn cloud_send(app: AppHandle, s: State<'_, Shared>, path: String, place: String, folder: bool, sure: Vec<String>) -> Result<(), Msg> {
     let s = s.inner().clone();
     heavy(move || {
-        let out = offload::run(&app, &s, &path, &place, folder, &sure, |p| {
-            let _ = app.emit("offload", p.clone());
-        });
+        let out = offload::run(&app, &s, &path, &place, folder, &sure);
         let _ = app.emit("changed", ());
         out
     })
@@ -403,9 +403,7 @@ pub async fn cloud_check(s: State<'_, Shared>, path: String) -> Result<safer_cor
 pub async fn cloud_back(app: AppHandle, s: State<'_, Shared>, id: i64) -> Result<(), Msg> {
     let s = s.inner().clone();
     heavy(move || {
-        let out = offload::bring_back(&app, &s, id, |p| {
-            let _ = app.emit("offload", p.clone());
-        });
+        let out = offload::bring_back(&app, &s, id);
         let _ = app.emit("changed", ());
         out
     })
@@ -413,8 +411,11 @@ pub async fn cloud_back(app: AppHandle, s: State<'_, Shared>, id: i64) -> Result
 }
 
 #[tauri::command]
-pub async fn google_link() -> Result<google::Link, Msg> {
-    heavy(google::link).await
+pub async fn google_link() -> Result<Option<google::Link>, Msg> {
+    if !google::ON {
+        return Ok(None);
+    }
+    heavy(google::link).await.map(Some)
 }
 
 #[tauri::command]
@@ -438,8 +439,19 @@ pub async fn google_forget() -> Result<(), Msg> {
 }
 
 #[tauri::command]
-pub fn cloud_stop() {
-    offload::stop();
+pub fn cloud_stop(id: u32) {
+    offload::stop(id);
+}
+
+/// Все выгрузки: окно могли закрыть и открыть, пока они идут.
+#[tauri::command]
+pub fn cloud_jobs() -> Vec<offload::View> {
+    offload::list()
+}
+
+#[tauri::command]
+pub fn cloud_dismiss(id: u32) {
+    offload::dismiss(id);
 }
 
 #[tauri::command]
