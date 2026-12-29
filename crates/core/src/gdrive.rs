@@ -206,7 +206,7 @@ pub fn sign_in(urls: &Urls, key: &Key, page: &str, open: impl FnOnce(&str), canc
             let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             continue;
         }
-        let html = format!("<!doctype html><meta charset=utf-8><title>Space Safer</title><body style='font:18px system-ui;display:grid;place-items:center;height:90vh'>{page}");
+        let html = format!("<!doctype html><meta charset=utf-8><title>{}</title><body style='font:18px system-ui;display:grid;place-items:center;height:90vh'>{page}", crate::NAME);
         let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}", html.len());
         match got.get("code") {
             Some(code) => break code.clone(),

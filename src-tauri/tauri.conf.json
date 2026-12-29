@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Space Safer",
+  "productName": "Cull Desktop",
   "version": "0.1.0",
   "identifier": "app.spacesafer.desktop",
   "build": {
@@ -26,7 +26,7 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY1MjQ3NEQ3NTMwRTM2ODIKUldTQ05nNVQxM1FrWlhNU1MyQ29QYi9pazVBV1RTWlBjbGhhVGlpUlJtdy9Tdi9jZ0VYN1hOeEgK",
-      "endpoints": ["https://github.com/legostin/space-safer/releases/latest/download/latest.json"]
+      "endpoints": ["https://github.com/legostin/cull-desktop/releases/latest/download/latest.json"]
     }
   }
 }

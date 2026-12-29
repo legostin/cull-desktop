@@ -34,7 +34,7 @@ pub fn open_window(app: &AppHandle, page: &str) {
             return;
         }
         let made = WebviewWindowBuilder::new(&a, "main", WebviewUrl::App(format!("index.html#{page}").into()))
-            .title("Space Safer")
+            .title(safer_core::NAME)
             .inner_size(1120.0, 740.0)
             .min_inner_size(820.0, 560.0)
             .title_bar_style(tauri::TitleBarStyle::Overlay)
@@ -72,6 +72,7 @@ fn main() {
         return;
     }
     safer_core::sys::never_download_cloud_files();
+    access::close_former();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| open_window(app, "home")))
         .plugin(tauri_plugin_autostart::init(
@@ -177,6 +178,9 @@ fn main() {
                     let _ = a.enable();
                 }
             }
+            if access::retire_former(&s.home, &app.config().identifier) {
+                let _ = h.autolaunch().enable();
+            }
             #[cfg(debug_assertions)]
             drive(&h);
             std::thread::spawn(move || state::run(h, s));
@@ -188,7 +192,7 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("запуск Space Safer")
+        .expect("запуск программы")
         .run(|app, e| match e {
             RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
             RunEvent::Reopen { .. } => open_window(app, "home"),

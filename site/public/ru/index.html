@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Space Safer: чем занят Mac и что можно удалить</title>
+<title>Cull Desktop: чем занят Mac и что можно удалить</title>
 <meta name="description" content="Небольшое приложение для macOS: показывает карту диска, объясняет каждую находку и предупреждает, когда папка резко выросла.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Space Safer: чем занят Mac и что можно удалить">
+<meta property="og:title" content="Cull Desktop: чем занят Mac и что можно удалить">
 <meta property="og:description" content="Небольшое приложение для macOS: показывает карту диска, объясняет каждую находку и предупреждает, когда папка резко выросла.">
 
 <link rel="icon" href="../icon.png">
@@ -21,14 +21,14 @@ try {
 <body>
 <div class="top">
   <header class="wide">
-    <a class="logo" href="#top"><img src="../icon.png" alt="" width="36" height="36">Space Safer</a>
+    <a class="logo" href="#top"><img src="../icon.png" alt="" width="36" height="36">Cull Desktop</a>
     <nav><a href="#findings">Находки</a><a href="#growth">Рост папок</a><a href="#developers">Разработчикам</a><a href="#rules">Правила удаления</a></nav>
     <a class="lang" href="../" hreflang="en" lang="en" data-lang="en">English</a>
   </header>
   <main id="top" class="hero wide">
     <section class="say">
       <h1>Чем занят ваш Mac и что из этого можно удалить</h1>
-      <div><p>Space Safer рисует карту диска, объясняет каждую находку и предупреждает, когда папка резко выросла.</p><span class="get off">Скоро можно будет скачать</span><p class="req">macOS 13 и новее, Apple silicon</p></div>
+      <div><p>Cull Desktop рисует карту диска, объясняет каждую находку и предупреждает, когда папка резко выросла.</p><span class="get off">Скоро можно будет скачать</span><p class="req">macOS 13 и новее, Apple silicon</p></div>
     </section>
     <section class="demo" aria-label="Карта диска на вымышленных данных">
       <div id="map"></div>
@@ -56,7 +56,7 @@ try {
 
 <section id="growth" class="band sky">
   <div class="wide">
-    <div class="head"><h2>О резком росте вы узнаете в тот же день</h2><p>Space Safer назовёт папку и то, что внутри неё выросло. По умолчанию он сообщает о росте от 5 ГБ и 20% за сутки. Пороги можно поменять, для папки задать своё правило или отключить уведомления.</p></div>
+    <div class="head"><h2>О резком росте вы узнаете в тот же день</h2><p>Cull Desktop назовёт папку и то, что внутри неё выросло. По умолчанию он сообщает о росте от 5 ГБ и 20% за сутки. Пороги можно поменять, для папки задать своё правило или отключить уведомления.</p></div>
     <figure>
       <div class="plot" role="img" aria-label="Размер папки projects за неделю: шесть дней около 2 ГБ, в воскресенье 60 ГБ">
         <svg viewBox="0 0 700 100" preserveAspectRatio="none" aria-hidden="true">
@@ -112,7 +112,7 @@ try {
   </div>
 </section>
 
-<footer class="wide"><p>Space Safer. Сделано на Rust и Tauri.</p><a href="../" lang="en" data-lang="en">English</a></footer>
+<footer class="wide"><p>Cull Desktop. Сделано на Rust и Tauri.</p><a href="../" lang="en" data-lang="en">English</a></footer>
 <script>window.T = {"map":{"label":"Карта диска на вымышленных данных","hint":"Оранжевое можно удалить, бледное стоит проверить. Нажмите на блок, чтобы узнать почему.","sample":"Все папки и размеры на странице вымышлены","clean":"Очистить {n}","done":"В Корзине {n}","doneHint":"Место освободится, когда вы её очистите. До этого всё можно вернуть.","back":"Вернуть","small":"Мелкие файлы"},"tiles":{"deps":["Библиотеки проекта shop-app.","Вернутся после установки пакетов."],"target":["Результаты сборки проекта render-engine.","Вернутся при следующей сборке."],"derived":["Результаты сборки и индекс Xcode для Atlas.","Вернутся при следующей сборке."],"caches":["Временные файлы ваших программ.","Программы создадут их заново."],"backup":["Резервная копия iPhone или iPad.","Возможно, единственная копия данных устройства."],"models":["Модели ИИ, скачанные через Ollama.","Долго скачивать заново."],"tree":["Отдельная рабочая копия репозитория.","Незакоммиченных файлов: 3."]},"level":{"safe":"Можно удалить","review":"Проверьте","blocked":"Заблокировано"},"gb":"ГБ","dec":","}</script>
 <script src="../app.js"></script>
 </body>

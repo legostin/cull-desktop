@@ -8,12 +8,13 @@
 set -euo pipefail
 cd "${0:A:h}/.."
 V=$(plutil -extract version raw -o - src-tauri/tauri.conf.json)
+NAME=$(plutil -extract productName raw -o - src-tauri/tauri.conf.json); FILE=${NAME// /-}
 ID=${SIGN_AS:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)}
 [[ -n $ID ]] || { echo "Нет сертификата Developer ID Application" >&2; exit 1 }
 export APPLE_SIGNING_IDENTITY=$ID
 export TAURI_SIGNING_PRIVATE_KEY=$(<~/.config/space-safer/update.key)
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$(security find-generic-password -s "Space Safer: update key" -w)
-APP="target/release/bundle/macos/Space Safer.app"
+APP="target/release/bundle/macos/$NAME.app"
 OUT=release; rm -rf $OUT; mkdir $OUT
 pnpm tauri build --bundles app
 codesign --verify --deep --strict "$APP"
@@ -24,21 +25,21 @@ if [[ ${NOTARIZE:-1} == 1 ]]; then
   xcrun stapler staple "$APP"
 fi
 # Архив обновления делаем после отметки Apple, чтобы она была внутри.
-TAR=$OUT/Space-Safer_${V}_aarch64.app.tar.gz
+TAR=$OUT/${FILE}_${V}_aarch64.app.tar.gz
 COPYFILE_DISABLE=1 tar -czf $TAR -C "${APP:h}" "${APP:t}"
 pnpm -s tauri signer sign $TAR >/dev/null
-DMG=$OUT/Space-Safer_${V}_aarch64.dmg
+DMG=$OUT/${FILE}_${V}_aarch64.dmg
 T=$(mktemp -d); ditto "$APP" "$T/${APP:t}"; ln -s /Applications $T/Applications
-hdiutil create -quiet -volname "Space Safer" -srcfolder $T -format UDZO -ov $DMG; rm -r $T
+hdiutil create -quiet -volname "$NAME" -srcfolder $T -format UDZO -ov $DMG; rm -r $T
 codesign --sign "$ID" --timestamp $DMG
 if [[ ${NOTARIZE:-1} == 1 ]]; then notarize $DMG; xcrun stapler staple $DMG; fi
-V=$V NOTES=${1:-} SIG=$(<$TAR.sig) python3 - > $OUT/latest.json <<'P'
+V=$V FILE=$FILE NOTES=${1:-} SIG=$(<$TAR.sig) python3 - > $OUT/latest.json <<'P'
 import datetime, json, os
 v = os.environ["V"]
-url = f"https://github.com/legostin/space-safer/releases/download/v{v}/Space-Safer_{v}_aarch64.app.tar.gz"
+url = f"https://github.com/legostin/cull-desktop/releases/download/v{v}/{os.environ['FILE']}_{v}_aarch64.app.tar.gz"
 print(json.dumps({"version": v, "notes": os.environ["NOTES"], "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "platforms": {"darwin-aarch64": {"signature": os.environ["SIG"], "url": url}}}, ensure_ascii=False, indent=1))
 P
 rm $TAR.sig
 ls -lh $OUT
-echo "Опубликовать: gh release create v$V $OUT/* --title 'Space Safer $V'"
+echo "Опубликовать: gh release create v$V $OUT/* --title '$NAME $V'"

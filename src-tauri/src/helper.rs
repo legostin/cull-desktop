@@ -149,7 +149,7 @@ pub fn open(app: &AppHandle) {
         }
         let page = if link_stops_short() { "index.html#helper-steps" } else { "index.html#helper" };
         let made = WebviewWindowBuilder::new(&a, "helper", WebviewUrl::App(page.into()))
-            .title("Space Safer")
+            .title(safer_core::NAME)
             .inner_size(W, H)
             .resizable(false)
             .minimizable(false)

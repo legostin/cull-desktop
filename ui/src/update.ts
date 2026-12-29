@@ -1,7 +1,7 @@
 /** Новая версия: сообщение на главном экране и строка в настройках. */
 import { listen } from "@tauri-apps/api/event";
 import { badge } from "./kit";
-import { attempt, call, h, size, t } from "./lib";
+import { APP, attempt, call, h, size, t } from "./lib";
 
 type Version = { now: string; new: string | null; notes: string | null };
 
@@ -46,5 +46,5 @@ export function updateRow() {
     keys.replaceChildren(v.new ? installer(v, note) : look);
   };
   void call<Version>("version").then((v) => draw(v));
-  return h("div", { class: "opt" }, h("span", null, "Space Safer", note), keys);
+  return h("div", { class: "opt" }, h("span", null, APP, note), keys);
 }

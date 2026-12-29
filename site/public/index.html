@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Space Safer: see what fills your Mac and clear it safely</title>
+<title>Cull Desktop: see what fills your Mac and clear it safely</title>
 <meta name="description" content="A small macOS app that maps your disk, explains every item it offers to remove, and warns you when a folder suddenly grows.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Space Safer: see what fills your Mac and clear it safely">
+<meta property="og:title" content="Cull Desktop: see what fills your Mac and clear it safely">
 <meta property="og:description" content="A small macOS app that maps your disk, explains every item it offers to remove, and warns you when a folder suddenly grows.">
 
 <link rel="icon" href="icon.png">
@@ -21,14 +21,14 @@ try {
 <body>
 <div class="top">
   <header class="wide">
-    <a class="logo" href="#top"><img src="icon.png" alt="" width="36" height="36">Space Safer</a>
+    <a class="logo" href="#top"><img src="icon.png" alt="" width="36" height="36">Cull Desktop</a>
     <nav><a href="#findings">Findings</a><a href="#growth">Growth</a><a href="#developers">For developers</a><a href="#rules">Safety rules</a></nav>
     <a class="lang" href="ru/" hreflang="ru" lang="ru" data-lang="ru">Русский</a>
   </header>
   <main id="top" class="hero wide">
     <section class="say">
       <h1>See what fills your Mac, and what can safely go</h1>
-      <div><p>Space Safer maps the disk, explains every item it offers to remove, and warns you when a folder suddenly grows.</p><span class="get off">Download coming soon</span><p class="req">macOS 13 or later, Apple silicon</p></div>
+      <div><p>Cull Desktop maps the disk, explains every item it offers to remove, and warns you when a folder suddenly grows.</p><span class="get off">Download coming soon</span><p class="req">macOS 13 or later, Apple silicon</p></div>
     </section>
     <section class="demo" aria-label="Disk map with sample data">
       <div id="map"></div>
@@ -56,7 +56,7 @@ try {
 
 <section id="growth" class="band sky">
   <div class="wide">
-    <div class="head"><h2>You hear about sudden growth the same day</h2><p>Space Safer names the folder and what inside it grew. By default it speaks up at 5 GB and 20% in 24 hours. Change the limits, set a separate rule for a folder, or mute one.</p></div>
+    <div class="head"><h2>You hear about sudden growth the same day</h2><p>Cull Desktop names the folder and what inside it grew. By default it speaks up at 5 GB and 20% in 24 hours. Change the limits, set a separate rule for a folder, or mute one.</p></div>
     <figure>
       <div class="plot" role="img" aria-label="Size of the projects folder over a week: about 2 GB for six days, then 60 GB on Sunday">
         <svg viewBox="0 0 700 100" preserveAspectRatio="none" aria-hidden="true">
@@ -112,7 +112,7 @@ try {
   </div>
 </section>
 
-<footer class="wide"><p>Space Safer. Built with Rust and Tauri.</p><a href="ru/" lang="ru" data-lang="ru">Русский</a></footer>
+<footer class="wide"><p>Cull Desktop. Built with Rust and Tauri.</p><a href="ru/" lang="ru" data-lang="ru">Русский</a></footer>
 <script>window.T = {"map":{"label":"Disk map with sample data","hint":"Orange can go, peach needs a look. Tap a block to see why.","sample":"All folders and sizes on this page are made up","clean":"Clean up {n}","done":"{n} moved to the Trash","doneHint":"The space is freed once you empty it. Until then, everything can go back.","back":"Put back","small":"Small files"},"tiles":{"deps":["Libraries of the shop-app project.","Comes back after installing packages."],"target":["Build results of the render-engine project.","Comes back with the next build."],"derived":["Xcode build results and index for Atlas.","Comes back with the next build."],"caches":["Temporary files of your apps.","The apps will recreate them."],"backup":["iPhone or iPad backup.","May be the only copy of the device’s data."],"models":["AI models downloaded with Ollama.","Large to download again."],"tree":["Separate working copy of a repository.","Uncommitted files: 3."]},"level":{"safe":"Safe","review":"Check first","blocked":"Locked"},"gb":"GB","dec":"."}</script>
 <script src="app.js"></script>
 </body>

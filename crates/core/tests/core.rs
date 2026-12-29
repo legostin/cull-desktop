@@ -569,7 +569,7 @@ fn cloud_keeps_the_original_until_confirmed() {
     fs::create_dir_all(&root).unwrap();
     file(format!("{src}/a.bin"), 3 * M);
     file(format!("{src}/sub/b.bin"), M);
-    let copies = || fs::read_dir(format!("{root}/Space Safer")).unwrap().count();
+    let copies = || fs::read_dir(format!("{root}/Cull Desktop")).unwrap().count();
     // Облако подтверждает не сразу: прогресс растёт и доходит до конца.
     let round = Cell::new(0);
     let seen = RefCell::new(vec![]);
@@ -598,7 +598,7 @@ fn cloud_keeps_the_original_until_confirmed() {
     // Один файл, и имя уже занято.
     let one = format!("{h}/Movies/one.mov");
     file(&one, M);
-    file(format!("{root}/Space Safer/one.mov"), 5);
+    file(format!("{root}/Cull Desktop/one.mov"), 5);
     let m = cloud::send(&one, &root, |_| Sent::Done, || {}, || false, |_| {}).unwrap();
     assert!(m.to.ends_with("/one 2.mov"));
     // Репозиторий и папка с ним уходят архивом или, по выбору человека, обычной папкой.
@@ -635,7 +635,7 @@ fn cloud_keeps_the_original_until_confirmed() {
     // Файл, который облако не берёт: не ждём вечно, оригинал на месте.
     let no = cloud::send(&src, &root, |_| Sent::Refused, || {}, || false, |_| {}).unwrap_err();
     assert_eq!((no.code, no.args["name"].as_str()), ("cloud.excluded", "a.bin"));
-    file(format!("{root}/Space Safer/app.tar.gz"), 5);
+    file(format!("{root}/Cull Desktop/app.tar.gz"), 5);
     file(format!("{h}/app.tar.gz"), M);
     let m = cloud::send(&format!("{h}/app.tar.gz"), &root, |_| Sent::Done, || {}, || false, |_| {}).unwrap();
     assert!(m.to.ends_with("/app 2.tar.gz"));

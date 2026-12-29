@@ -9,7 +9,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// Папка, которую создаём в облаке.
-pub const FOLDER: &str = "Space Safer";
+pub const FOLDER: &str = crate::NAME;
 /// С такого числа файлов архив быстрее и надёжнее папки.
 const MANY: usize = 20_000;
 

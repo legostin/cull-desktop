@@ -1,7 +1,7 @@
 /** Доступ к закрытым папкам: зачем он, что работает без него, и два пути получить его. */
 import { listen } from "@tauri-apps/api/event";
 import { act, badge, glyph, group, guard, picture, waiting } from "./kit";
-import { attempt, call, h, t, toast } from "./lib";
+import { APP, attempt, call, h, t, toast } from "./lib";
 import { header, main, now, show, type Page } from "./shell";
 
 type Labels = { section: string; folders: string; add: string; bypass: string; ok: string; turn_on: string; quit: string };
@@ -65,7 +65,7 @@ export async function guideWindow(app: HTMLElement, icon: string) {
   document.body.dataset.tauriDragRegion = "";
   const { labels } = await call<Access>("access");
   const guided = location.hash === "#helper-steps";
-  const img = h("img", { src: icon, alt: "Space Safer", draggable: !guided });
+  const img = h("img", { src: icon, alt: APP, draggable: !guided });
   // Браузерное перетаскивание отменяем: вместо него система начинает тащить само приложение.
   img.addEventListener("dragstart", (e) => { e.preventDefault(); if (!guided) void call("drag_app"); });
   const text = h("div", { class: "say", "aria-live": "polite" });

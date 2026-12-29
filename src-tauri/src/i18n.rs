@@ -1,5 +1,6 @@
 //! Переводы для меню и уведомлений. Те же файлы читает окно.
 use std::collections::HashMap;
+use safer_core::NAME;
 use std::sync::{OnceLock, RwLock};
 
 macro_rules! langs {
@@ -46,6 +47,7 @@ pub fn t(key: &str, args: &[(&str, &str)]) -> String {
         .or_else(|| all()["en"].get(key))
         .cloned()
         .unwrap_or_else(|| key.to_string());
+    s = s.replace("{app}", NAME);
     for (k, v) in args {
         s = s.replace(&format!("{{{k}}}"), v);
     }
@@ -73,7 +75,12 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
     fn holes(s: &str) -> BTreeSet<String> {
-        s.split('{').skip(1).filter_map(|p| p.split_once('}').map(|x| x.0.to_string())).collect()
+        s.split('{').skip(1).filter_map(|p| p.split_once('}').map(|x| x.0.to_string())).filter(|h| h != "app").collect()
+    }
+    #[test]
+    fn one_name_everywhere() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(conf["productName"], NAME);
     }
     #[test]
     fn locales_are_complete() {

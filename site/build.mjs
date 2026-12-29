@@ -6,6 +6,8 @@ import { en, ru } from "./texts.mjs";
 const here = import.meta.dirname;
 const out = path.join(here, "public");
 const cfg = JSON.parse(fs.readFileSync(path.join(here, "config.json"), "utf8"));
+// Имя берём у самой программы, в текстах вместо него стоит {app}.
+const app = JSON.parse(fs.readFileSync(path.join(here, "../src-tauri/tauri.conf.json"), "utf8")).productName;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const repo = cfg.repo.replace(/\/$/, "");
 const url = cfg.url && cfg.url.replace(/\/?$/, "/");
@@ -48,7 +50,7 @@ try {
 <body>
 <div class="top">
   <header class="wide">
-    <a class="logo" href="#top"><img src="${t.base}icon.png" alt="" width="36" height="36">Space Safer</a>
+    <a class="logo" href="#top"><img src="${t.base}icon.png" alt="" width="36" height="36">{app}</a>
     <nav>${t.nav.map(([h, x]) => `<a href="${h}">${x}</a>`).join("")}</nav>
     <a class="lang" href="${t.otherHref}" hreflang="${t.other}" lang="${t.other}" data-lang="${t.other}">${t.otherName}</a>
   </header>
@@ -133,7 +135,7 @@ try {
   </div>
 </section>
 
-<footer class="wide"><p>Space Safer. ${t.foot}</p>${repo ? `<a href="${esc(repo)}">${t.source}</a>` : ""}<a href="${t.otherHref}" lang="${t.other}" data-lang="${t.other}">${t.otherName}</a></footer>
+<footer class="wide"><p>{app}. ${t.foot}</p>${repo ? `<a href="${esc(repo)}">${t.source}</a>` : ""}<a href="${t.otherHref}" lang="${t.other}" data-lang="${t.other}">${t.otherName}</a></footer>
 <script>window.T = ${JSON.stringify({ map: t.map, tiles: t.tiles, level: t.level, gb: t.gb, dec: t.dec }).replace(/</g, "\\u003c")}</script>
 <script src="${t.base}app.js"></script>
 </body>
@@ -142,8 +144,8 @@ try {
 }
 
 fs.mkdirSync(path.join(out, "ru"), { recursive: true });
-fs.writeFileSync(path.join(out, "index.html"), page(en));
-fs.writeFileSync(path.join(out, "ru/index.html"), page(ru));
+fs.writeFileSync(path.join(out, "index.html"), page(en).replaceAll("{app}", app));
+fs.writeFileSync(path.join(out, "ru/index.html"), page(ru).replaceAll("{app}", app));
 fs.writeFileSync(path.join(out, ".nojekyll"), "");
 console.log("site/public готов" + (file ? "" : ", ссылки на загрузку ещё нет"));
 

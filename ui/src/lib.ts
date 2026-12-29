@@ -1,4 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
+import { productName as APP } from "../../src-tauri/tauri.conf.json";
+
+export { APP };
 
 export type Msg = { code: string; args?: Record<string, string> };
 type Dict = Record<string, string>;
@@ -24,7 +27,7 @@ export async function loadLang(code: string) {
 }
 
 export function t(key: string, args: Record<string, string | number> = {}): string {
-  let s = dict[key] ?? base[key] ?? key;
+  let s = (dict[key] ?? base[key] ?? key).replaceAll("{app}", APP);
   for (const [k, v] of Object.entries(args)) s = s.replaceAll(`{${k}}`, String(v));
   return s;
 }

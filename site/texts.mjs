@@ -2,11 +2,11 @@
 export const en = {
   lang: "en", other: "ru", otherName: "Русский", otherHref: "ru/", base: "",
   gb: "GB", dec: ".",
-  title: "Space Safer: see what fills your Mac and clear it safely",
+  title: "{app}: see what fills your Mac and clear it safely",
   desc: "A small macOS app that maps your disk, explains every item it offers to remove, and warns you when a folder suddenly grows.",
   nav: [["#findings", "Findings"], ["#growth", "Growth"], ["#developers", "For developers"], ["#rules", "Safety rules"]],
   h1: "See what fills your Mac, and what can safely go",
-  lead: "Space Safer maps the disk, explains every item it offers to remove, and warns you when a folder suddenly grows.",
+  lead: "{app} maps the disk, explains every item it offers to remove, and warns you when a folder suddenly grows.",
   download: "Download for macOS", soon: "Download coming soon", req: "macOS 13 or later, Apple silicon", ver: "version", source: "Source code on GitHub",
   map: {
     label: "Disk map with sample data", hint: "Orange can go, peach needs a look. Tap a block to see why.", sample: "All folders and sizes on this page are made up",
@@ -38,8 +38,8 @@ export const en = {
   },
   grow: {
     h: "You hear about sudden growth the same day",
-    p: "Space Safer names the folder and what inside it grew. By default it speaks up at 5 GB and 20% in 24 hours. Change the limits, set a separate rule for a folder, or mute one.",
-    app: "Space Safer", now: "now", nt: "“projects” is growing fast", nb: "From 2.1 GB to 60 GB in a day. Mostly render-engine/target: +48 GB.",
+    p: "{app} names the folder and what inside it grew. By default it speaks up at 5 GB and 20% in 24 hours. Change the limits, set a separate rule for a folder, or mute one.",
+    app: "{app}", now: "now", nt: "“projects” is growing fast", nb: "From 2.1 GB to 60 GB in a day. Mostly render-engine/target: +48 GB.",
     chart: "Size of the projects folder over a week: about 2 GB for six days, then 60 GB on Sunday", days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], a: "2.1 GB", b: "60 GB",
   },
   dev: {
@@ -80,11 +80,11 @@ export const en = {
 export const ru = {
   lang: "ru", other: "en", otherName: "English", otherHref: "../", base: "../",
   gb: "ГБ", dec: ",",
-  title: "Space Safer: чем занят Mac и что можно удалить",
+  title: "{app}: чем занят Mac и что можно удалить",
   desc: "Небольшое приложение для macOS: показывает карту диска, объясняет каждую находку и предупреждает, когда папка резко выросла.",
   nav: [["#findings", "Находки"], ["#growth", "Рост папок"], ["#developers", "Разработчикам"], ["#rules", "Правила удаления"]],
   h1: "Чем занят ваш Mac и что из этого можно удалить",
-  lead: "Space Safer рисует карту диска, объясняет каждую находку и предупреждает, когда папка резко выросла.",
+  lead: "{app} рисует карту диска, объясняет каждую находку и предупреждает, когда папка резко выросла.",
   download: "Скачать для macOS", soon: "Скоро можно будет скачать", req: "macOS 13 и новее, Apple silicon", ver: "версия", source: "Исходный код на GitHub",
   map: {
     label: "Карта диска на вымышленных данных", hint: "Оранжевое можно удалить, бледное стоит проверить. Нажмите на блок, чтобы узнать почему.", sample: "Все папки и размеры на странице вымышлены",
@@ -116,8 +116,8 @@ export const ru = {
   },
   grow: {
     h: "О резком росте вы узнаете в тот же день",
-    p: "Space Safer назовёт папку и то, что внутри неё выросло. По умолчанию он сообщает о росте от 5 ГБ и 20% за сутки. Пороги можно поменять, для папки задать своё правило или отключить уведомления.",
-    app: "Space Safer", now: "сейчас", nt: "«projects» быстро растёт", nb: "С 2,1 ГБ до 60 ГБ за день. Больше всего render-engine/target: +48 ГБ.",
+    p: "{app} назовёт папку и то, что внутри неё выросло. По умолчанию он сообщает о росте от 5 ГБ и 20% за сутки. Пороги можно поменять, для папки задать своё правило или отключить уведомления.",
+    app: "{app}", now: "сейчас", nt: "«projects» быстро растёт", nb: "С 2,1 ГБ до 60 ГБ за день. Больше всего render-engine/target: +48 ГБ.",
     chart: "Размер папки projects за неделю: шесть дней около 2 ГБ, в воскресенье 60 ГБ", days: ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"], a: "2,1 ГБ", b: "60 ГБ",
   },
   dev: {

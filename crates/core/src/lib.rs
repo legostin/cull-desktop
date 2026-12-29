@@ -1,4 +1,7 @@
-//! Ядро Space Safer: сканер, дерево диска, поиск мусора, очистка, история.
+//! Ядро Cull Desktop: сканер, дерево диска, поиск мусора, очистка, история.
+/// Имя, которое видит человек. То же стоит в tauri.conf.json, совпадение проверяет тест.
+pub const NAME: &str = "Cull Desktop";
+
 pub mod agents;
 pub mod apps;
 pub mod auto;

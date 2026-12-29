@@ -90,7 +90,7 @@ fn serve(c: &mut TcpStream, g: &Mutex<Google>, base: &str) -> Option<()> {
     match (method.as_str(), url.split('?').next()?) {
         ("GET", "/api/about") => say("200 OK", "", r#"{"user":{"emailAddress":"a@example.com"},"storageQuota":{"limit":"100","usage":"30"}}"#),
         ("GET", "/api/files") => {
-            let f = g.nodes.iter().find(|n| n.1.dir && n.1.name == "Space Safer").map_or(String::new(), |n| format!(r#"{{"id":"{}"}}"#, n.0));
+            let f = g.nodes.iter().find(|n| n.1.dir && n.1.name == "Cull Desktop").map_or(String::new(), |n| format!(r#"{{"id":"{}"}}"#, n.0));
             say("200 OK", "", &format!(r#"{{"files":[{f}]}}"#))
         }
         ("GET", p) => {
@@ -228,7 +228,7 @@ fn upload_survives_trouble_and_proves_the_copy() {
     assert!(at("big.bin").1.data == big && at("big.bin").1.time.starts_with("20"));
     assert_eq!(at("big.bin").1.parent, at("b").0);
     assert_eq!(at("b").1.parent, at("a").0);
-    assert_eq!(at("Фото 'лето'").1.parent, at("Space Safer").0);
+    assert_eq!(at("Фото 'лето'").1.parent, at("Cull Desktop").0);
     assert!(at("пусто.txt").1.data.is_empty());
     let count = || g.lock().unwrap().nodes.len();
     assert_eq!(count(), 7);

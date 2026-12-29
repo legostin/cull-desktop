@@ -208,6 +208,62 @@ pub fn install(app: &AppHandle, s: &App) -> Result<(), Msg> {
     Ok(())
 }
 
+/// Прежние имена программы. Идентификатор у неё тот же, поэтому настройки, история и доступ к диску остаются.
+const FORMER: &[&str] = &["Space Safer"];
+
+fn former(app: &Path) -> bool {
+    app.extension().is_some_and(|e| e == "app") && app.file_stem().is_some_and(|n| FORMER.iter().any(|f| n == *f))
+}
+
+/// Закрывает копию под прежним именем. Нужно до проверки на второй запуск: иначе вместо нас откроется она.
+pub fn close_former() {
+    use objc2_app_kit::NSRunningApplication;
+    use objc2_foundation::{NSBundle, NSString};
+    let Some(id) = NSBundle::mainBundle().bundleIdentifier() else { return };
+    let old = || {
+        let all = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(&id.to_string()));
+        all.iter()
+            .filter(|a| a.processIdentifier() != std::process::id() as i32)
+            .filter(|a| a.bundleURL().and_then(|u| u.path()).is_some_and(|p| former(Path::new(&p.to_string()))))
+            .collect::<Vec<_>>()
+    };
+    let start = Instant::now();
+    let running = old();
+    running.iter().for_each(|a| {
+        a.terminate();
+    });
+    let alive = |pid: i32| unsafe { libc::kill(pid, 0) } == 0;
+    while running.iter().any(|a| alive(a.processIdentifier())) && start.elapsed() < Duration::from_secs(8) {
+        if start.elapsed() > Duration::from_secs(5) {
+            running.iter().for_each(|a| {
+                a.forceTerminate();
+            });
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Убирает прежнюю копию в Корзину и её автозапуск. true: автозапуск был включён.
+/// С образа диска ничего не трогаем: новой программы в «Программах» ещё нет.
+pub fn retire_former(home: &str, id: &str) -> bool {
+    if !bundle().is_some_and(|b| placed(&b, home)) {
+        return false;
+    }
+    let mut login = false;
+    for name in FORMER {
+        for dir in [PathBuf::from("/Applications"), Path::new(home).join("Applications")] {
+            let app = dir.join(format!("{name}.app"));
+            let same = plist::Value::from_file(app.join("Contents/Info.plist"))
+                .is_ok_and(|v| v.as_dictionary().and_then(|d| d.get("CFBundleIdentifier")?.as_string()) == Some(id));
+            if same && let Err(e) = safer_core::clean::trash(&app.to_string_lossy()) {
+                eprintln!("прежняя копия осталась: {e:?}");
+            }
+        }
+        login |= std::fs::remove_file(Path::new(home).join(format!("Library/LaunchAgents/{name}.plist"))).is_ok();
+    }
+    login
+}
+
 fn place(from: &Path, to: &Path) -> Result<(), Msg> {
     let dir = to.parent().ok_or("err.path")?;
     std::fs::create_dir_all(dir).map_err(Msg::os)?;
@@ -312,6 +368,13 @@ mod tests {
         assert_eq!(pick(&["zh-Hant-TW"]).as_deref(), Some("zh_TW"));
         assert_eq!(pick(&["pt"]).as_deref(), Some("pt_BR"));
         assert_eq!(pick(&["kk-KZ"]), None);
+    }
+
+    #[test]
+    fn only_former_names_are_retired() {
+        assert!(former(Path::new("/Applications/Space Safer.app")));
+        assert!(!former(Path::new("/Applications/Space Safer")) && !former(Path::new("/Applications/Cull Desktop.app")));
+        assert!(!FORMER.contains(&safer_core::NAME));
     }
 
     #[test]
