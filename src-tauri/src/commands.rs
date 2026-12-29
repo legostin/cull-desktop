@@ -380,10 +380,10 @@ pub async fn cloud_places(s: State<'_, Shared>) -> Result<Vec<safer_core::cloud:
 }
 
 #[tauri::command]
-pub async fn cloud_send(app: AppHandle, s: State<'_, Shared>, path: String, place: String) -> Result<safer_core::cloud::Moved, Msg> {
+pub async fn cloud_send(app: AppHandle, s: State<'_, Shared>, path: String, place: String, folder: bool, sure: Vec<String>) -> Result<safer_core::cloud::Moved, Msg> {
     let s = s.inner().clone();
     heavy(move || {
-        let out = offload::run(&app, &s, &path, &place, |p| {
+        let out = offload::run(&app, &s, &path, &place, folder, &sure, |p| {
             let _ = app.emit("offload", p.clone());
         });
         let _ = app.emit("changed", ());
@@ -392,9 +392,9 @@ pub async fn cloud_send(app: AppHandle, s: State<'_, Shared>, path: String, plac
     .await?
 }
 
-/// Поедет ли папка архивом.
+/// Как поедет папка: архивом или как есть, и о чём предупредить.
 #[tauri::command]
-pub async fn cloud_check(s: State<'_, Shared>, path: String) -> Result<bool, Msg> {
+pub async fn cloud_check(s: State<'_, Shared>, path: String) -> Result<safer_core::cloud::Plan, Msg> {
     let s = s.inner().clone();
     heavy(move || offload::check(&s, &path)).await?
 }

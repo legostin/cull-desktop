@@ -546,7 +546,8 @@ impl<'a> Drive<'a> {
     pub fn send(&self, src: &str, mut step: impl FnMut(&Progress)) -> Result<Moved, Msg> {
         let src = Path::new(src);
         let name = src.file_name().ok_or("err.path")?.to_string_lossy().into_owned();
-        let (mut dirs, files) = walk(src)?;
+        let seen = walk(src)?;
+        let (dirs, files) = (&seen.dirs, &seen.files);
         if files.is_empty() {
             return Err("cloud.empty".into());
         }
@@ -558,8 +559,7 @@ impl<'a> Drive<'a> {
         let mut top = None;
         let result = (|| {
             let mut ids: HashMap<PathBuf, String> = HashMap::new();
-            dirs.sort();
-            for d in &dirs {
+            for d in dirs {
                 let (parent, name) = match d.parent() {
                     Some(up) => (ids[up].clone(), d.file_name().unwrap_or_default().to_string_lossy().into_owned()),
                     None => (home.clone(), name.clone()),
@@ -569,7 +569,7 @@ impl<'a> Drive<'a> {
                 ids.insert(d.clone(), id);
             }
             let mut before = 0;
-            for f in &files {
+            for f in files {
                 let single = f.rel.as_os_str().is_empty();
                 let from = if single { src.to_path_buf() } else { src.join(&f.rel) };
                 let parent = f.rel.parent().and_then(|d| ids.get(d)).unwrap_or(&home);
@@ -585,7 +585,7 @@ impl<'a> Drive<'a> {
                 p.sent = before;
                 step(&p);
             }
-            if walk(src)?.1 == files { Ok(()) } else { Err(Msg::new("cloud.changed")) }
+            if walk(src)? == seen { Ok(()) } else { Err(Msg::new("cloud.changed")) }
         })();
         if let Err(e) = result {
             if let Some(id) = top {

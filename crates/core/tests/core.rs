@@ -601,27 +601,46 @@ fn cloud_keeps_the_original_until_confirmed() {
     file(format!("{root}/Space Safer/one.mov"), 5);
     let m = cloud::send(&one, &root, |_| Sent::Done, || {}, || false, |_| {}).unwrap();
     assert!(m.to.ends_with("/one 2.mov"));
-    // Проекты и служебные папки не выгружаем.
+    // Репозиторий и папка с ним уходят архивом или, по выбору человека, обычной папкой.
     file(format!("{h}/dev/app/.git/HEAD"), 5);
     file(format!("{h}/dev/app/big.bin"), M);
     file(format!("{h}/Library/x/big.bin"), M);
+    file(format!("{h}/Pictures/a.photoslibrary/db"), M);
+    file(format!("{h}/.Trash/old"), M);
     let t = full(&h);
-    let code = |p: &str| cloud::check_source(&t, &format!("{h}/{p}"), &h).map_err(|e| e.code);
-    let packed = |p: &str| code(p).map(|x| x.1);
-    assert_eq!(packed("Movies/trip"), Ok(false));
-    // Репозиторий и папка с ним уходят архивом, а кусок репозитория отдельно от него не уходит.
-    assert_eq!((packed("dev"), packed("dev/app")), (Ok(true), Ok(true)));
-    assert_eq!(packed("dev/app/big.bin"), Err("cloud.part"));
+    let see = |p: &str| {
+        cloud::check_source(&t, &format!("{h}/{p}"), &h).map(|p| (p.pack, p.folder, p.live, p.notes)).map_err(|e| e.code)
+    };
+    assert_eq!(see("Movies/trip"), Ok((false, true, false, vec![])));
+    assert_eq!((see("dev"), see("dev/app")), (Ok((true, true, false, vec![])), Ok((true, true, false, vec![]))));
+    // Остальное тоже можно, но с предупреждением или только архивом.
+    assert_eq!(see("dev/app/big.bin"), Ok((false, true, false, vec!["cloud.part"])));
+    assert_eq!(see("Library/x/big.bin"), Ok((true, false, true, vec!["cloud.not_personal"])));
+    assert_eq!(see("Pictures/a.photoslibrary"), Ok((true, false, true, vec![])));
+    assert_eq!(see(".Trash/old"), Err("err.in_trash"));
+    assert_eq!(see("dev/app/.git"), Err("err.inside_git"));
+    // Ссылки в обычную папку не попадают, и об этом известно заранее.
     std::os::unix::fs::symlink("a.bin", format!("{src}/link")).unwrap();
-    assert_eq!(cloud::needs_pack(&src), Ok(true));
-    assert_eq!(cloud::needs_pack(&one), Ok(false));
+    let count = |p: &str| {
+        let mut plan = cloud::Plan::default();
+        plan.count(p).unwrap();
+        (plan.pack, plan.files, plan.links)
+    };
+    assert_eq!((count(&src), count(&one)), ((true, 2, 1), (false, 1, 0)));
+    let app = format!("{h}/dev/app");
+    let m = cloud::send(&app, &root, |_| Sent::Done, || {}, || false, |_| {}).unwrap();
+    assert!(Path::new(&format!("{}/.git/HEAD", m.to)).exists());
+    let m = cloud::send(&src, &root, |_| Sent::Done, || {}, || false, |_| {}).unwrap();
+    assert!(!Path::new(&format!("{}/link", m.to)).is_symlink() && Path::new(&format!("{src}/link")).is_symlink());
+    // Файл, который облако не берёт: не ждём вечно, оригинал на месте.
+    let no = cloud::send(&src, &root, |_| Sent::Refused, || {}, || false, |_| {}).unwrap_err();
+    assert_eq!((no.code, no.args["name"].as_str()), ("cloud.excluded", "a.bin"));
     file(format!("{root}/Space Safer/app.tar.gz"), 5);
     file(format!("{h}/app.tar.gz"), M);
     let m = cloud::send(&format!("{h}/app.tar.gz"), &root, |_| Sent::Done, || {}, || false, |_| {}).unwrap();
     assert!(m.to.ends_with("/app 2.tar.gz"));
     assert_eq!(cloud::bring(Path::new(&m.to)), Ok(1.0));
     assert_eq!(cloud::bring(Path::new("/нет")).unwrap_err().code, "cloud.lost");
-    assert_eq!(packed("Library/x/big.bin"), Err("cloud.not_personal"));
 }
 
 #[test]

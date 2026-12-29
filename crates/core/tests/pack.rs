@@ -54,7 +54,7 @@ fn repository_comes_back_the_same() {
     let _socket = std::os::unix::net::UnixListener::bind(d.path().join("s")).unwrap();
     fs::rename(d.path().join("s"), r.join("daemon.ipc")).unwrap();
     let before = look(&r).unwrap();
-    ties(&r, &before).unwrap();
+    assert!(ties(&r, &before).unwrap().is_empty());
     let steps = std::cell::RefCell::new(vec![]);
     let p = pack(&r, &before, &d.path().join("tmp"), &|| false, |s, n, all| steps.borrow_mut().push((s, n, all))).unwrap();
     assert_eq!(p.file.file_name().unwrap().to_str().unwrap(), "Проект 'лето'.tar.gz");
@@ -152,14 +152,14 @@ fn files_named_like_mac_metadata_survive() {
 fn linked_working_copies_stay_together() {
     let d = tempfile::tempdir().unwrap();
     let r = repo(d.path());
-    let check = |p: &Path| ties(p, &look(p).unwrap()).map_err(|e| e.code);
+    let check = |p: &Path| ties(p, &look(p).unwrap()).unwrap();
     sh(&r, "git worktree add -q trees/in side");
-    assert_eq!(check(&r), Ok(()));
+    assert!(check(&r).is_empty());
     sh(&r, "git worktree add -q ../out -b out");
-    assert_eq!(check(&r), Err("cloud.has_trees"));
-    assert_eq!(check(&d.path().join("out")), Err("cloud.worktree"));
+    assert_eq!(check(&r), ["cloud.has_trees"]);
+    assert_eq!(check(&d.path().join("out")), ["cloud.worktree"]);
     assert!(git::worktree_admin(d.path().join("out").to_str().unwrap()).is_some());
     // Рабочую копию удалили, запись осталась: мешать нечему.
     fs::remove_dir_all(d.path().join("out")).unwrap();
-    assert_eq!(check(&r), Ok(()));
+    assert!(check(&r).is_empty());
 }

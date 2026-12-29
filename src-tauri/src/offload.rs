@@ -10,7 +10,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
-use safer_core::cloud::{self, Moved, Place, Progress, Sent};
+use safer_core::cloud::{self, Moved, Place, Plan, Progress, Sent};
+use safer_core::guard::{Guard, How};
 use safer_core::msg::Msg;
 use safer_core::pack::{self, Away};
 use std::path::Path;
@@ -93,8 +94,9 @@ fn alone<T>(f: impl FnOnce() -> Result<T, Msg>) -> Result<T, Msg> {
     out
 }
 
-pub fn run(app: &AppHandle, s: &App, path: &str, place: &str, step: impl FnMut(&Progress)) -> Result<Moved, Msg> {
-    alone(|| go(app, s, path, place, step))
+/// `folder`: человек выбрал обычную папку вместо архива. `sure`: предупреждения, которые он уже прочитал.
+pub fn run(app: &AppHandle, s: &App, path: &str, place: &str, folder: bool, sure: &[String], step: impl FnMut(&Progress)) -> Result<Moved, Msg> {
+    alone(|| go(app, s, path, place, folder, sure, step))
 }
 
 /// Место для архива, пока он не уехал. Внутри бывают ключи из .env, поэтому папка закрыта от других людей.
@@ -113,20 +115,30 @@ impl Drop for Room {
     }
 }
 
-fn source(s: &App, path: &str) -> Result<(u64, u64, bool), Msg> {
+fn source(s: &App, path: &str) -> Result<(u64, u64, Plan), Msg> {
     // Фото и базы увозить можно: их копия будет в облаке. Ключам и папкам человека там не место.
     let shield = safer_core::guard::Shield { photos: false, bases: false, ..s.shield() };
     let name = path.rsplit('/').next().unwrap_or(path);
     if let Some(m) = shield.place(path, &s.home).or_else(|| shield.name(name).map(|c| Msg::new(c).with("name", name))) {
         return Err(m);
     }
-    let (ino, size, pack) = {
+    let (ino, size, mut plan) = {
         let t = s.engine.tree.read().unwrap();
-        let (id, pack) = cloud::check_source(&t, path, &s.home)?;
-        let n = &t.nodes[id as usize];
-        (n.ino, n.size, pack)
+        let plan = cloud::check_source(&t, path, &s.home)?;
+        let n = &t.nodes[plan.id as usize];
+        (n.ino, n.size, plan)
     };
-    Ok((ino, size, pack || cloud::needs_pack(path)?))
+    plan.count(path)?;
+    if plan.pack {
+        in_use(path)?;
+        plan.notes.extend(pack::ties(Path::new(path), &pack::look(Path::new(path))?)?);
+    }
+    if plan.live {
+        // Данные программы увозим, только когда ими никто не занят и внутри нет ключей.
+        let how = How { names: true, recent: true, ..How::default() };
+        Guard::new(&s.home, shield).check(path, how, &[]).map_err(|r| r.main)?;
+    }
+    Ok((ino, size, plan))
 }
 
 /// В папке прямо сейчас работает агент, терминал или сервер: увозить её из-под него нельзя.
@@ -138,19 +150,19 @@ fn in_use(path: &str) -> Result<(), Msg> {
     }
 }
 
-/// Поедет ли папка архивом. Причину отказа человек узнаёт до выбора облака.
-pub fn check(s: &App, path: &str) -> Result<bool, Msg> {
-    let (_, _, pack) = source(s, path)?;
-    if pack {
-        in_use(path)?;
-        pack::ties(Path::new(path), &pack::look(Path::new(path))?)?;
-    }
-    Ok(pack)
+/// Как поедет папка. Причину отказа и предупреждения человек видит до выбора облака.
+pub fn check(s: &App, path: &str) -> Result<Plan, Msg> {
+    Ok(source(s, path)?.2)
 }
 
-fn go(app: &AppHandle, s: &App, path: &str, place: &str, mut step: impl FnMut(&Progress)) -> Result<Moved, Msg> {
+fn go(app: &AppHandle, s: &App, path: &str, place: &str, folder: bool, sure: &[String], mut step: impl FnMut(&Progress)) -> Result<Moved, Msg> {
     let place = places(s).into_iter().find(|p| p.id == place).ok_or(Msg::new("cloud.none"))?;
-    let (ino, size, packed) = source(s, path)?;
+    let (ino, size, plan) = source(s, path)?;
+    // Появилось то, о чём человек ещё не знал: пусть посмотрит снова.
+    if let Some(n) = plan.notes.iter().find(|n| !sure.iter().any(|s| s == *n)) {
+        return Err(Msg::new(n));
+    }
+    let packed = plan.pack && !(folder && plan.folder);
     clean::same_object(path, ino)?;
     if let Some(t) = place.trouble {
         return Err(Msg::os(t));
@@ -163,9 +175,7 @@ fn go(app: &AppHandle, s: &App, path: &str, place: &str, mut step: impl FnMut(&P
     let mut what = path.to_string();
     let mut parcel = None;
     if packed {
-        in_use(path)?;
         let before = pack::look(src)?;
-        pack::ties(src, &before)?;
         room = Room::new(s);
         let mut said = std::time::Instant::now();
         let p = pack::pack(src, &before, &room.0, &|| STOP.load(Acquire), |stage, sent, total| {
@@ -192,6 +202,8 @@ fn go(app: &AppHandle, s: &App, path: &str, place: &str, mut step: impl FnMut(&P
         if pack::look(src)? != *before || in_use(path).is_err() {
             return Err("cloud.kept_changed".into());
         }
+    } else if plan.pack && in_use(path).is_err() {
+        return Err("cloud.kept_changed".into());
     }
     clean::same_object(path, ino)?;
     let back = clean::trash(path)?;

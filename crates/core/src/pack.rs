@@ -76,8 +76,10 @@ fn at(src: &Path, rel: &Path) -> PathBuf {
     if rel.as_os_str().is_empty() { src.to_path_buf() } else { src.join(rel) }
 }
 
-/// Рабочие копии git ссылаются друг на друга полным путём: увезти одну половину значит сломать вторую.
-pub fn ties(src: &Path, look: &Look) -> Result<(), Msg> {
+/// Рабочие копии git ссылаются друг на друга полным путём: без одной половины вторая не работает,
+/// пока первая не вернётся на прежнее место.
+pub fn ties(src: &Path, look: &Look) -> Result<Vec<&'static str>, Msg> {
+    let mut notes = Vec::new();
     let root = src.canonicalize().map_err(Msg::os)?;
     let outside = |p: &Path| p.canonicalize().is_ok_and(|p| !p.starts_with(&root));
     for (rel, e) in look.0.iter().filter(|x| x.0.file_name().is_some_and(|n| n == ".git")) {
@@ -87,17 +89,19 @@ pub fn ties(src: &Path, look: &Look) -> Result<(), Msg> {
             if let Some(dir) = text.trim().strip_prefix("gitdir:")
                 && outside(&git.parent().unwrap_or(src).join(dir.trim()))
             {
-                return Err("cloud.worktree".into());
+                notes.push("cloud.worktree");
             }
         }
         for w in std::fs::read_dir(git.join("worktrees")).into_iter().flatten().flatten() {
             let to = std::fs::read_to_string(w.path().join("gitdir")).unwrap_or_default();
             if !to.trim().is_empty() && outside(Path::new(to.trim())) {
-                return Err("cloud.has_trees".into());
+                notes.push("cloud.has_trees");
             }
         }
     }
-    Ok(())
+    notes.sort();
+    notes.dedup();
+    Ok(notes)
 }
 
 /// Где лежит выгруженное и как убедиться, что вернулось то же самое.
