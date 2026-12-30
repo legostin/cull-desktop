@@ -24,7 +24,7 @@ export const en = {
     tree: ["Separate working copy of a repository.", "Uncommitted files: 3."],
   },
   clips: {
-    h: "The whole disk on one map", p: "Open any folder, see what is inside and what can go.",
+    h: "The whole disk on one map", p: "Open any folder, see what is inside and what can go. Protected folders are hatched and carry a lock.",
     play: "Play", pause: "Pause",
     map: ["Recording: the disk map in the app", "Recorded in the app. Folders, projects and sizes are made up."],
     clean: ["Recording: cleaning up", "Open a group, read why an item is safe, check the full list, then move it to the Trash."],
@@ -110,7 +110,7 @@ export const ru = {
     tree: ["Отдельная рабочая копия репозитория.", "Незакоммиченных файлов: 3."],
   },
   clips: {
-    h: "Весь диск на одной карте", p: "Откройте любую папку и посмотрите, что в ней лежит и что можно убрать.",
+    h: "Весь диск на одной карте", p: "Откройте любую папку и посмотрите, что в ней лежит и что можно убрать. Защищённые папки заштрихованы и отмечены замком.",
     play: "Включить", pause: "Пауза",
     map: ["Запись: карта диска в программе", "Запись из программы. Папки, проекты и размеры вымышлены."],
     clean: ["Запись: очистка", "Раскрываете группу, читаете, почему это можно удалить, проверяете полный список и отправляете в Корзину."],
