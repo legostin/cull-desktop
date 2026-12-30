@@ -1,7 +1,7 @@
 import { offload } from "./cloud";
 import { show, type Outcome } from "./shell";
 import { attempt, base_name, call, confirm, h, path, short, size, t } from "./lib";
-import { act, by, figure, reveal, sorter } from "./kit";
+import { act, by, figure, look, reveal, sorter } from "./kit";
 import { report } from "./cleaning";
 import { copyNote, protect } from "./copies";
 import { kindsBar, outsideHint, outsideName, type Outside, type Share } from "./charts";
@@ -168,7 +168,7 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
       h("div", { class: "row" },
         p !== current && d.children.length > 0 && h("button", { class: "primary", onclick: () => enter(p) }, t("map.open")),
         p !== current && h("button", { onclick: () => trash(p, bytes) }, t("ui.trash")),
-        p !== current && act("cloud", t("cloud.send"), () => offload(p, bytes)), p !== current ? [!(q >= 0 && data!.rects[q].held) && act("lock", t("shield.put"), async () => { await protect(p); await load(); }), reveal(p)] : h("button", { onclick: () => attempt(() => call("reveal", { path: p })) }, t("ui.reveal"))),
+        p !== current && act("cloud", t("cloud.send"), () => offload(p, bytes)), p !== current ? [!(q >= 0 && data!.rects[q].held) && act("lock", t("shield.put"), async () => { await protect(p); await load(); }), look(p), reveal(p)] : h("button", { onclick: () => attempt(() => call("reveal", { path: p })) }, t("ui.reveal"))),
       d.children.length > 0 && kindsBar(d.kinds, p === data?.path ? data.outside : []) || "",
       d.children.length > 1 ? h("div", { class: "row between" }, h("h3", null, t("map.inside")), order.el) : "",
       h("ol", { class: "list" }, order.sort([...d.children, ...(p === data?.path ? data.outside : []).map(([tag, bytes]) => ({ name: outsideName(tag), size: bytes, files: 0, mtime: 0, dir: false, denied: false, tag }))]).slice(0, 60).map((c) =>

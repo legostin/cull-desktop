@@ -394,3 +394,11 @@ dialog h2 { font-size: 17px; line-height: 23px; }
 .more .row > .link:first-child { margin-inline-start: -8px; }
 .cols .group > header { min-height: 40px; }
 .agent > .link { margin-inline-start: -8px; }
+.aside { display: flex; align-items: center; gap: 4px; padding: 12px 4px 0; }
+.under-top + .scroll > .aside:not(:last-child) { padding: 0 4px 12px; }
+input.wide { flex: 1 1 260px; min-width: 0; }
+details summary { width: max-content; color: var(--accent); font-weight: 550; padding: 2px 0; }
+@media (prefers-color-scheme: dark) { details summary { color: #6fb0ff; } }
+details .rule { margin-top: 8px; }
+dialog input[type=number] { width: 120px; }
+.notice.apart { margin-bottom: 12px; }

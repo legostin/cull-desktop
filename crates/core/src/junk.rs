@@ -2,11 +2,11 @@
 use crate::git;
 use crate::msg::Msg;
 use crate::tree::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     AppCache,
@@ -20,6 +20,15 @@ pub enum Kind {
     Trash,
     BigFile,
     AgentHistory,
+    Docker,
+    Simulator,
+}
+
+impl Kind {
+    /// Живёт не папкой на диске, а внутри чужой программы: Корзины для него нет.
+    pub fn direct(self) -> bool {
+        matches!(self, Kind::Docker | Kind::Simulator)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
@@ -51,6 +60,8 @@ pub struct Item {
     pub picked: bool,
     /// Worktree, работа в котором закончена: влита и давно не менялась.
     pub done: bool,
+    /// Свежее, чем просил человек: в списке скрыто.
+    pub young: bool,
     /// Программа, которая сейчас этим пользуется: сначала её надо закрыть.
     pub busy: Option<String>,
     #[serde(skip)]
@@ -169,7 +180,7 @@ pub fn find(t: &Tree, home: &str, now: i64) -> Vec<Item> {
     let old = |mtime: u32, days: i64| now - mtime as i64 > days * DAY;
     let item = |id: u32, title: String, kind, level, what: Msg, why: Vec<Msg>, picked| {
         let n = &t.nodes[id as usize];
-        Item { path: t.path(id), title, kind, size: n.size, mtime: n.mtime, level, what, why, branch: None, picked, done: false, busy: None, ino: n.ino }
+        Item { path: t.path(id), title, kind, size: n.size, mtime: n.mtime, level, what, why, branch: None, picked, done: false, young: false, busy: None, ino: n.ino }
     };
     for r in FIXED {
         let Some(id) = t.find(&format!("{home}/{}", r.path)) else { continue };
@@ -346,6 +357,7 @@ pub fn big_files(t: &Tree, home: &str, now: i64, min: u64, days: i64) -> Vec<Ite
                 branch: None,
                 picked: false,
                 done: false,
+                young: false,
                 busy: None,
                 ino: n.ino,
             }

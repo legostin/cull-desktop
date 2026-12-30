@@ -29,6 +29,7 @@ impl Auto {
 fn allowed(i: &Item) -> bool {
     i.level == Level::Safe
         && i.busy.is_none()
+        && !i.young
         && i.what.code != "what.venv"
         && matches!(i.kind, Kind::AppCache | Kind::DevCache | Kind::Xcode | Kind::Artifact | Kind::Logs)
 }

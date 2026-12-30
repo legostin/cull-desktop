@@ -4,6 +4,7 @@ mod commands;
 mod google;
 mod helper;
 mod i18n;
+mod look;
 mod notify;
 mod offload;
 mod programs;
@@ -92,6 +93,12 @@ fn main() {
             commands::trash_empty,
             commands::volumes,
             commands::big_files,
+            commands::direct,
+            commands::set_age,
+            commands::search,
+            commands::search_small,
+            commands::search_stop,
+            commands::look,
             commands::clean,
             commands::trash_path,
             commands::reveal,

@@ -1,12 +1,13 @@
 /** Очистка, агенты, приложения, репозитории и отслеживаемые папки. */
 import { open } from "@tauri-apps/plugin-dialog";
 import { lineChart, spark, type Point } from "./charts";
-import { chosen, cleanItems, FACE, ORDER, report, sum, type Item } from "./cleaning";
+import { ageSelect } from "./age";
+import { chosen, cleanItems, FACE, isDirect, ORDER, report, sum, type Item } from "./cleaning";
 import { offload } from "./cloud";
 import { copyTag } from "./copies";
-import { act, badge, blank, by, entry, figure, guard, listing, picture, reveal, seg, sorter, waiting } from "./kit";
+import { act, badge, blank, by, entry, figure, guard, listing, look, picture, reveal, seg, sorter, waiting } from "./kit";
 import { ago, attempt, base_name, call, confirm, delta, h, num, path, say, size, t } from "./lib";
-import { header, main, now, show, toMap, type Folder, type FolderRule, type Outcome, type Page, type Rule, type Settings } from "./shell";
+import { header, main, now, show, toMap, type Age, type Folder, type FolderRule, type Outcome, type Page, type Rule, type Settings } from "./shell";
 
 type Agent = { id: string; name: string; path: string; size: number; parts: { kind: string; size: number }[]; worktrees: [string, number][]; projects: { path: string; project: string | null; name: string; size: number; mtime: number }[]; day_ago: number | null; points: Point[] };
 type App = { path: string; name: string; id: string; size: number; data: number; running: boolean };
@@ -36,10 +37,13 @@ export function cleanPage(at = ""): Page {
   const body = h("div", { class: "scroll" }, waiting(t("ui.loading"))), bar = h("footer", { class: "action" });
   const order = sorter<Item>("clean", { size: by.size, date: by.date, name: by.name((i) => i.title) }, () => draw());
   const find = h("input", { type: "search", placeholder: t("clean.search"), "aria-label": t("clean.search"), oninput: () => draw() });
+  const age = h("span");
   main.append(header(t("nav.clean"), t("hint.clean"), [h("button", { onclick: () => show("dupes") }, t("dupes.title")), h("button", { onclick: () => show("journal") }, t("journal.title"))]),
-    h("div", { class: "under-top" }, seg(LEVELS, level, (l) => t(l === "all" ? "clean.all" : l === "safe" ? "map.safe" : "map.review"), (l) => { level = l; draw(); }), h("div", { class: "row" }, find, order.el)), body, bar);
+    h("div", { class: "under-top" }, seg(LEVELS, level, (l) => t(l === "all" ? "clean.all" : l === "safe" ? "map.safe" : "map.review"), (l) => { level = l; draw(); }), h("div", { class: "row" }, find, age, order.el)), body, bar);
   let items: Item[] = [];
   let big: Item[] = [];
+  /** Docker и симуляторы: приходят позже остального. */
+  let direct: Item[] = [], asleep = false, all = false;
   /** Выбранное на момент открытия стоит первым. Дальше не меняется, чтобы строки не прыгали под курсором. */
   let first: Set<string> | undefined;
   const ahead = (a: Item, b: Item) => +first!.has(b.path) - +first!.has(a.path);
@@ -53,26 +57,35 @@ export function cleanPage(at = ""): Page {
   };
   const flip = (key: string) => { opened.has(key) ? opened.delete(key) : opened.add(key); draw(); };
   const drawBar = () => {
-    const on = items.filter(isOn);
+    const on = items.filter((i) => isOn(i) && !i.young);
     bar.replaceChildren(h("p", null, figure(sum(on)), h("span", { class: "muted" }, t("clean.selected", { n: num(on.length) }))),
       h("button", { class: "danger ghost", disabled: !on.length, onclick: () => run(true) }, t("clean.forever")),
       h("button", { class: "primary", disabled: !on.length, onclick: () => run(false) }, t("ui.trash")));
   };
   /** Одной кнопкой: только законченные worktrees. */
   const tidyTrees = (v: Item[]) => {
-    const over = v.filter((i) => i.done && !i.busy);
+    const over = v.filter((i) => i.done && !i.busy && !i.young);
     return over.length > 0 && h("div", { class: "notice" }, h("p", null, h("b", null, t("find.done_trees")), h("span", { class: "muted" }, t("clean.trees_hint"))),
       h("button", { class: "primary", onclick: async () => { if (await cleanItems(over, false)) void refresh(); } }, t("clean.trees", { n: num(over.length), size: size(sum(over)) })));
+  };
+  /** Docker и симуляторы Корзины не знают, поэтому у них своя кнопка, а не общая внизу. */
+  const removeDirect = (v: Item[]) => {
+    const on = v.filter(isOn);
+    return h("div", { class: "notice" }, h("p", null, h("span", { class: "muted" }, t("clean.direct"))),
+      h("button", { class: "danger", disabled: !on.length, onclick: async () => {
+        const gone = await cleanItems(on, true, (x) => bar.classList.toggle("busy", x));
+        if (gone) { direct = direct.filter((i) => !gone.includes(i.path)); void refresh(); }
+      } }, t("clean.direct_do", { size: size(sum(on)) })));
   };
   const row = (i: Item, top: number, tick: boolean) => {
     const more = opened.has(i.path);
     return entry({
       lead: tick && h("input", { type: "checkbox", "aria-label": i.title, disabled: !isFree(i), checked: isOn(i), onchange: (e: Event) => { chosen.set(i.path, (e.target as HTMLInputElement).checked); draw(); } }),
-      pic: picture(i.path, i.kind !== "big_file" && i.kind !== "download"), name: i.title, open: () => flip(i.path), dim: !!i.busy,
+      pic: isDirect(i) ? badge(...FACE[i.kind]) : picture(i.path, i.kind !== "big_file" && i.kind !== "download"), name: i.title, open: () => flip(i.path), dim: !!i.busy,
       tag: i.busy ? h("span", { class: "tag told" }, t("busy.close", { name: i.busy })) : i.level === "blocked" ? h("span", { class: "tag held" }, t(i.why[0]?.code.startsWith("shield.") ? "shield.tag" : "level.blocked"))
-        : i.level !== "safe" && [tick && h("span", { class: "tag " + i.level }, t("level." + i.level)), i.kind !== "trash" && copyTag(i.path, i.mtime)],
-      at: i.path, meta: ago(i.mtime), size: i.size, part: i.size / top,
-      acts: [act("info", t("clean.why"), () => flip(i.path)), !tick && act("cloud", t("cloud.send"), () => offload(i.path, i.size)), reveal(i.path)],
+        : i.level !== "safe" && [tick && h("span", { class: "tag " + i.level }, t("level." + i.level)), i.kind !== "trash" && !isDirect(i) && copyTag(i.path, i.mtime)],
+      at: isDirect(i) ? undefined : i.path, note: isDirect(i) && !more && say(i.what), meta: i.mtime > 0 && ago(i.mtime), size: i.size, part: i.size / top,
+      acts: [act("info", t("clean.why"), () => flip(i.path)), (!tick || i.kind === "download") && look(i.path), !tick && act("cloud", t("cloud.send"), () => offload(i.path, i.size)), !isDirect(i) && reveal(i.path)],
       more: more && h("p", { class: "note" }, say(i.what), ". ", i.branch && h("code", null, i.branch), i.branch && " ", i.why.map(say).join(". ") + (i.why.length ? "." : "")),
     });
   };
@@ -90,8 +103,10 @@ export function cleanPage(at = ""): Page {
   };
   const draw = () => {
     const y = body.scrollTop, q = find.value.trim().toLowerCase();
-    const fits = (i: Item) => (level === "all" || i.level === level) && (!q || i.title.toLowerCase().includes(q) || i.path.toLowerCase().includes(q));
-    const groups = [...ORDER.map((k) => [k, items.filter((i) => i.kind === k && fits(i)), true] as const), ["big_file", big.filter(fits), false] as const]
+    const seen = (i: Item) => all || !i.young;
+    const every = [...items, ...direct];
+    const fits = (i: Item) => seen(i) && (level === "all" || i.level === level) && (!q || i.title.toLowerCase().includes(q) || i.path.toLowerCase().includes(q));
+    const groups = [...ORDER.map((k) => [k, every.filter((i) => i.kind === k && fits(i)), true] as const), ["big_file", big.filter(fits), false] as const]
       .filter((g) => g[1].length).sort((a, b) => +b[1].some((i) => first!.has(i.path)) - +a[1].some((i) => first!.has(i.path)) || sum(b[1]) - sum(a[1]));
     const warn = low && now.st.low && h("div", { class: "notice low" }, badge("disk", "var(--bad)"), h("p", null, h("b", null, t("clean.low", { free: size(now.st.disk.free), size: size(sum(items.filter(isOn))) })), h("span", { class: "muted" }, t("clean.low_hint"))));
     body.replaceChildren(...(warn ? [warn] : []), ...(groups.length ? groups.map(([k, v, tick]) => {
@@ -101,19 +116,28 @@ export function cleanPage(at = ""): Page {
           h("button", { "aria-expanded": String(isOpen), onclick: () => flip(k) }, badge(...FACE[k]), h("span", { class: "what" }, h("b", null, t("junk." + k)), h("span", { class: "muted" }, t("junk." + k + "_hint"))),
             h("span", { class: "meta" }, t("find.items", { n: num(v.length) })), h("b", { class: "bytes" }, size(sum(v))), h("i", { class: "chevron" }))),
         // Свёрнутый вид не рисуем: в нём бывают сотни строк.
-        isOpen && k === "worktree" && tidyTrees(v), isOpen && rows(k, v, tick));
+        isOpen && k === "worktree" && tidyTrees(v), isOpen && isDirect(v[0]) && removeDirect(v), isOpen && rows(k, v, tick));
     }) : [blank("clean", t(q || level !== "all" ? "clean.none" : "clean.empty"))]));
+    const fresh = [...every, ...big].filter((i) => i.young);
+    if (fresh.length && !all) body.append(h("div", { class: "aside" }, h("span", { class: "muted" }, t("age.hidden", { n: num(fresh.length), size: size(sum(fresh)) })), h("button", { class: "link", onclick: () => { all = true; draw(); } }, t("age.show"))));
+    if (asleep) body.append(h("p", { class: "aside muted" }, t("clean.docker_off")));
     body.scrollTop = y;
     drawBar();
   };
-  const run = (forever: boolean) => cleanItems(items.filter(isOn), forever, (on) => bar.classList.toggle("busy", on)).then(() => refresh());
+  const run = (forever: boolean) => cleanItems(items.filter((i) => isOn(i) && !i.young), forever, (on) => bar.classList.toggle("busy", on)).then(() => refresh());
   const refresh = () => guard(body, async () => {
     [items, big] = await Promise.all([call<Item[]>("junk"), call<Item[]>("big_files")]);
     first ??= new Set(items.filter(isOn).map((i) => i.path));
     draw();
     if (at) body.querySelector(`[data-kind="${at}"]`)?.scrollIntoView({ block: "start" });
     at = "";
+    void call<{ items: Item[]; asleep: boolean }>("direct").then((d) => { [direct, asleep] = [d.items, d.asleep]; draw(); }).catch(() => {});
   });
+  const drawAge = async () => {
+    const rule = (await call<Settings>("settings")).age;
+    age.replaceChildren(ageSelect(rule.all, t("age.title"), async (n) => { all = false; await attempt(() => call<void>("set_age", { age: { ...rule, all: n } satisfies Age })); void drawAge(); void refresh(); }));
+  };
+  void drawAge();
   void refresh();
   return { refresh };
 }

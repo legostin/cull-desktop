@@ -61,6 +61,10 @@ impl Engine {
         !self.tree.read().unwrap().nodes.is_empty()
     }
 
+    /// Папки, куда без разрешения не заглядываем.
+    pub fn skipped(&self) -> HashSet<String> {
+        self.skip.read().unwrap().clone()
+    }
     pub fn set_skip(&self, skip: HashSet<String>) {
         *self.skip.write().unwrap() = skip;
     }

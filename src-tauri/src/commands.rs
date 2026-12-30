@@ -1,6 +1,7 @@
 //! Что умеет окно. Тяжёлое уходит в отдельные потоки, чтобы интерфейс не ждал.
 use crate::state::{self, FolderRule, Quiet, Shared};
-use crate::{access, google, helper, i18n, notify, offload, programs, tidy, tray, update};
+use crate::{access, google, helper, i18n, look, notify, offload, programs, tidy, tray, update};
+use safer_core::age::Age;
 use safer_core::auto::Auto;
 use safer_core::clean::{self, Outcome};
 use safer_core::copies;
@@ -12,6 +13,7 @@ use safer_core::junk::{self, Item, Level};
 use safer_core::kind::{self, Repo, Share};
 use safer_core::layout::{self, Rect};
 use safer_core::msg::Msg;
+use safer_core::search;
 use safer_core::tree::F_DENIED;
 use safer_core::{now, sys};
 use serde::Serialize;
@@ -213,7 +215,71 @@ pub async fn junk(s: State<'_, Shared>) -> Result<Vec<Item>, Msg> {
 #[tauri::command]
 pub async fn big_files(s: State<'_, Shared>) -> Result<Vec<Item>, Msg> {
     let s = s.inner().clone();
-    heavy(move || junk::big_files(&s.engine.tree.read().unwrap(), &s.home, now(), 500_000_000, 90)).await
+    heavy(move || {
+        let mut v = junk::big_files(&s.engine.tree.read().unwrap(), &s.home, now(), 500_000_000, 90);
+        s.age().apply(&mut v, now());
+        v
+    })
+    .await
+}
+
+#[derive(Serialize)]
+pub struct Direct {
+    items: Vec<Item>,
+    /// Docker установлен, но не запущен: сказать, что в нём лежит, нельзя.
+    asleep: bool,
+}
+
+/// Docker и симуляторы: отдельно от остального, потому что отвечают они не сразу.
+#[tauri::command]
+pub async fn direct(s: State<'_, Shared>) -> Result<Direct, Msg> {
+    let s = s.inner().clone();
+    heavy(move || Direct {
+        items: s.direct(),
+        asleep: safer_core::docker::installed(&s.home) && safer_core::docker::socket(&s.home).is_none(),
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn set_age(app: AppHandle, s: State<'_, Shared>, age: Age) -> Result<(), Msg> {
+    s.store("age", &age.tidy())?;
+    let _ = app.emit("changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn search(s: State<'_, Shared>, text: String) -> Result<search::Found, Msg> {
+    let s = s.inner().clone();
+    // Прежний поиск мелких файлов относился к другому слову.
+    s.search.fetch_add(1, AcqRel);
+    heavy(move || search::tree(&s.engine.tree.read().unwrap(), &text, 500)).await
+}
+
+/// Файлы меньше мегабайта: идёт по всему каталогу диска, поэтому только по просьбе. Найденное приходит сразу.
+#[tauri::command]
+pub async fn search_small(app: AppHandle, s: State<'_, Shared>, text: String) -> Result<search::Found, Msg> {
+    let s = s.inner().clone();
+    let mine = s.search.fetch_add(1, AcqRel) + 1;
+    heavy(move || {
+        let closed = s.engine.skipped();
+        let skip = |p: &str| closed.iter().any(|d| safer_core::guard::inside(p, d));
+        search::small(&s.engine.root, &text, 500, skip, |hit| { let _ = app.emit("found", (mine, hit)); }, || s.search.load(Acquire) != mine).map_err(Msg::os)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub fn search_stop(s: State<'_, Shared>) {
+    s.search.fetch_add(1, AcqRel);
+}
+
+/// Быстрый просмотр, как по пробелу в Finder.
+#[tauri::command]
+pub fn look(app: AppHandle, path: String) -> Result<(), Msg> {
+    std::fs::symlink_metadata(&path).map_err(|_| "err.gone")?;
+    look::toggle(&app, path);
+    Ok(())
 }
 
 /// Причины отказа, которые человек прочитал и принял: коды по путям.
@@ -230,6 +296,10 @@ pub async fn clean(app: AppHandle, s: State<'_, Shared>, paths: Vec<String>, for
         let want: HashSet<&str> = paths.iter().map(String::as_str).collect();
         let mut items: Vec<Item> =
             s.junk.lock().unwrap().1.iter().filter(|i| want.contains(i.path.as_str())).cloned().collect();
+        // Среди этих находок только те, что окно уже показало: заново программы не спрашиваем.
+        let direct: Vec<Item> = s.direct.lock().unwrap().1.iter().filter(|i| want.contains(i.path.as_str())).cloned().collect();
+        let names: HashMap<String, String> = direct.iter().map(|i| (i.path.clone(), format!("{}: {}", if i.kind == junk::Kind::Docker { "Docker" } else { "Simulator" }, i.title))).collect();
+        items.extend(direct);
         programs::mark_busy(&mut items);
         // Сначала внешние папки: вложенные уйдут вместе с ними.
         items.sort_by_key(|i| i.path.len());
@@ -240,7 +310,12 @@ pub async fn clean(app: AppHandle, s: State<'_, Shared>, paths: Vec<String>, for
         let gone: Vec<String> = out.iter().filter(|o| o.error.is_none()).map(|o| o.path.clone()).collect();
         s.engine.removed(&gone);
         s.engine.removed(&[in_trash(&s)]);
-        tidy::log(&s, "clean", &out);
+        // В журнале вместо внутреннего номера образа или устройства стоит его имя.
+        let told: Vec<Outcome> = out.iter().cloned().map(|mut o| { if let Some(n) = names.get(&o.path) { o.path = n.clone(); } o }).collect();
+        tidy::log(&s, "clean", &told);
+        if !names.is_empty() {
+            s.direct.lock().unwrap().0 = 0;
+        }
         s.cleaning.store(false, Release);
         s.find_junk(0);
         tray::update(&app, &s);
@@ -258,8 +333,15 @@ pub async fn trash_path(app: AppHandle, s: State<'_, Shared>, path: String, sure
         clean::check_path(&path, &s.home)?;
         let (ino, size) = {
             let t = s.engine.tree.read().unwrap();
-            let id = t.find(&path).ok_or(Msg::new("err.gone"))?;
-            (t.nodes[id as usize].ino, t.nodes[id as usize].size)
+            match t.find(&path) {
+                Some(id) => (t.nodes[id as usize].ino, t.nodes[id as usize].size),
+                // Мелких файлов в дереве нет, их нашёл поиск.
+                None => {
+                    use std::os::unix::fs::MetadataExt;
+                    let m = std::fs::symlink_metadata(&path).map_err(|_| "err.gone")?;
+                    (m.ino(), m.blocks() * 512)
+                }
+            }
         };
         clean::same_object(&path, ino)?;
         let sure = sure.unwrap_or_default();
@@ -714,6 +796,7 @@ pub struct Settings {
     shield: Shield,
     low_gb: u64,
     auto: Auto,
+    age: Age,
     update: bool,
     login: bool,
 }
@@ -731,6 +814,7 @@ pub fn settings(app: AppHandle, s: State<'_, Shared>) -> Settings {
         shield: s.shield(),
         low_gb: s.low_gb(),
         auto: tidy::rule(&s),
+        age: s.age(),
         update: s.setting("update", "1") == "1",
         login: app.autolaunch().is_enabled().unwrap_or(false),
     }

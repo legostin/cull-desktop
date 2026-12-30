@@ -28,6 +28,9 @@ const ICONS = {
   copies: "M9 9h10.500v10.500H9zM15 9V4.500H4.500V15H9",
   clock: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M12 8v4.500l3 2",
   lock: "M6.500 11h11v8.500h-11zM9 11V8a3 3 0 0 1 6 0v3",
+  search: "M10.500 4.500a6 6 0 1 0 0 12 6 6 0 0 0 0-12M15 15l5 5",
+  eye: "M3 12c2.200-4 5.300-6 9-6s6.800 2 9 6c-2.200 4-5.300 6-9 6s-6.800-2-9-6M12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5",
+  ship: "M3.500 13h17l-2 5.500h-13zM6 13V9h12v4M9.500 9V5.500h5V9",
   phone: "M8 3.500h8v17H8zM11 18h2",
 } as const;
 export type Glyph = keyof typeof ICONS;
@@ -53,6 +56,10 @@ export const act = (g: Glyph, label: string, go: () => unknown) =>
   h("button", { class: "icon", title: label, "aria-label": label, onclick: (e: Event) => { e.stopPropagation(); void go(); } }, glyph(g));
 export const reveal = (p: string) => act("finder", t("ui.reveal"), () => attempt(() => call("reveal", { path: p })));
 
+/** Быстрый просмотр, как в Finder. То же делает пробел над строкой. */
+export const peek = (p: string) => attempt(() => call("look", { path: p }));
+export const look = (p: string) => act("eye", t("ui.look"), () => peek(p));
+
 type Kid = Node | string | false | null | undefined;
 type Entry = {
   lead?: Kid; pic?: Kid; name: Kid; tag?: Kid | Kid[]; at?: string; note?: Kid | Kid[]; meta?: Kid | Kid[];
@@ -63,7 +70,7 @@ export function entry(e: Entry): HTMLLIElement {
   const name = h("div", { class: "what" },
     h("div", { class: "name" }, e.open ? h("button", { class: "plain", onclick: e.open }, h("bdi", null, e.name)) : h("b", null, h("bdi", null, e.name)), e.tag),
     e.at !== undefined && path(e.at), e.note && h("p", { class: "note" }, e.note));
-  return h("li", { class: "entry" + (e.dim ? " dim" : "") },
+  return h("li", { class: "entry" + (e.dim ? " dim" : ""), "data-path": e.at?.startsWith("/") ? e.at : undefined },
     h("span", { class: "lead" }, e.lead), h("span", { class: "lead" }, e.pic), name,
     h("div", { class: "meta" }, e.meta),
     h("div", { class: "bytes" }, h("b", null, typeof e.size === "number" ? size(e.size) : e.size), e.part !== undefined && h("i", { class: "part", style: { "--v": Math.max(0.02, Math.min(1, e.part)) } }), e.under),

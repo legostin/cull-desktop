@@ -1,21 +1,22 @@
 import { listen } from "@tauri-apps/api/event";
-import { glyph, sorter, by, type Glyph } from "./kit";
+import { glyph, peek, sorter, by, type Glyph } from "./kit";
 import { jobsButton, watchJobs } from "./cloud";
 import { attempt, call, confirm, h, loadLang, num, say, setHome, size, t, toast } from "./lib";
 import { accessPage, guideWindow } from "./access";
 import { homePage, changesPage } from "./home";
 import { agentsPage, appsPage, cleanPage, foldersPage, reposPage } from "./lists";
 import { mapPage } from "./map";
+import { searchPage } from "./search";
 import { settingsPage } from "./settings";
 import { header, main, now, setRouter, show, type Page, type Settings, type Status } from "./shell";
 import { dupesPage, journalPage } from "./tools";
 import appIcon from "../../src-tauri/icons/128x128@2x.png";
 
-const PAGES = ["home", "changes", "map", "clean", "agents", "apps", "repos", "folders", "settings"] as const;
+const PAGES = ["home", "changes", "map", "search", "clean", "agents", "apps", "repos", "folders", "settings"] as const;
 type Name = (typeof PAGES)[number] | "dupes" | "journal" | "access";
 const back = (title: string, hint: string, tools: Node[] = []) => header(title, hint, tools, () => show("clean"));
 const DRAW: Record<Name, (at: string) => Page> = {
-  home: homePage, changes: changesPage, map: () => mapPage(main, now.st.home, () => now.st.full_access), clean: cleanPage, agents: agentsPage, apps: appsPage,
+  home: homePage, changes: changesPage, map: () => mapPage(main, now.st.home, () => now.st.full_access), search: searchPage, clean: cleanPage, agents: agentsPage, apps: appsPage,
   repos: reposPage, folders: foldersPage, settings: (at) => settingsPage(relabel, at), access: accessPage,
   dupes: () => dupesPage(main, (tools) => back(t("dupes.title"), t("dupes.hint"), tools)), journal: () => journalPage(main, (tools) => back(t("journal.title"), t("hint.journal"), tools)),
 };
@@ -111,6 +112,21 @@ async function start() {
       if (!document.querySelector("dialog[open]")) await page?.refresh();
     }, Math.max(50, 3000 - (Date.now() - last)));
   };
+  // Строка под курсором: над ней пробел открывает быстрый просмотр, как в Finder.
+  let over: string | undefined;
+  document.addEventListener("mousemove", (e) => (over = (e.target as Element).closest?.<HTMLElement>(".entry[data-path]")?.dataset.path));
+  document.addEventListener("keydown", (e) => {
+    const on = document.activeElement;
+    if (e.key === " " && over && !document.querySelector("dialog[open]") && !on?.matches("input, select, textarea, button, summary, canvas")) {
+      e.preventDefault();
+      void peek(over);
+    }
+    if (e.key.toLowerCase() === "f" && e.metaKey && !document.querySelector("dialog[open]")) {
+      e.preventDefault();
+      const here = main.querySelector<HTMLInputElement>("input[type=search]");
+      if (here) here.select(); else show("search");
+    }
+  });
   await listen("changed", changed);
   await listen("alerts", changed);
   await listen<string>("page", (e) => show(e.payload));

@@ -3,6 +3,7 @@ use crate::{access, i18n, notify, programs, tidy, tray, update};
 use safer_core::grow::Rule;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
+use safer_core::age::Age;
 use safer_core::agents::{self, Agent};
 use safer_core::dupes::Group;
 use safer_core::engine::Engine;
@@ -10,6 +11,7 @@ use safer_core::grow::{self, Growth};
 use safer_core::guard::{Guard, Shield};
 use safer_core::history::History;
 use safer_core::junk::{self, GitCache, Item, Level};
+use safer_core::{docker, simulators};
 use safer_core::{now, sys};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -48,6 +50,10 @@ pub struct App {
     /// Последний поиск дубликатов.
     pub dupes: Mutex<Vec<Group>>,
     pub dupes_stop: AtomicBool,
+    /// Docker и симуляторы: когда спрашивали и что они ответили.
+    pub direct: Mutex<(i64, Vec<Item>)>,
+    /// Номер последнего поиска мелких файлов: новый останавливает прежний.
+    pub search: AtomicU64,
     sampled: AtomicI64,
 }
 #[derive(Serialize, Default)]
@@ -93,6 +99,8 @@ impl App {
             reclaim: AtomicU64::new(0),
             dupes: Default::default(),
             dupes_stop: AtomicBool::new(false),
+            direct: Default::default(),
+            search: AtomicU64::new(0),
             sampled: AtomicI64::new(0),
         })
     }
@@ -127,6 +135,27 @@ impl App {
     /// Проверка перед удалением: с защитой, какой её задал человек прямо сейчас.
     pub fn guard(&self) -> Guard {
         Guard::new(&self.home, self.shield())
+    }
+
+    pub fn age(&self) -> Age {
+        self.json::<Age>("age").tidy()
+    }
+    /// То, что лежит внутри Docker и симуляторов. Спрашивать их долго, поэтому ответ помним две минуты.
+    pub fn direct(&self) -> Vec<Item> {
+        let mut d = self.direct.lock().unwrap();
+        if now() - d.0 > 120 {
+            let v = std::thread::scope(|s| {
+                let sim = s.spawn(simulators::find);
+                let mut v = docker::find(&self.home);
+                v.extend(sim.join().unwrap_or_default());
+                v
+            });
+            *d = (now(), v);
+        }
+        let mut v = d.1.clone();
+        drop(d);
+        self.age().apply(&mut v, now());
+        v
     }
 
     /// Когда предупреждать о нехватке места, в гигабайтах. 0: решаем сами по размеру диска.
@@ -184,6 +213,7 @@ impl App {
                 (i.level, i.picked, i.done, i.why) = (Level::Blocked, false, false, vec![m]);
             }
         }
+        self.age().apply(&mut v, now());
         self.reclaim.store(total(&v), Release);
         v
     }
@@ -461,6 +491,8 @@ pub fn run(app: AppHandle, s: Shared) {
         rescan(&app, &s);
     }
     let _ = app.emit("changed", ());
+    let (a, w) = (app.clone(), s.clone());
+    std::thread::spawn(move || update::look(&a, &w, true));
     sys::yield_disk(true);
     let mut seen = Instant::now();
     let mut checked = Instant::now();
@@ -497,7 +529,7 @@ pub fn run(app: AppHandle, s: Shared) {
             if samples % 6 == 0 {
                 s.find_junk(0);
                 tidy::run(&app, &s);
-                update::daily(&app, &s);
+                update::look(&app, &s, false);
             }
             samples += 1;
             s.sample();

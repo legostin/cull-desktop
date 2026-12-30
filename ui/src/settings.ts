@@ -4,7 +4,9 @@ import { group, seg } from "./kit";
 import { attempt, call, date, h, LANGS, num, path, size, t } from "./lib";
 import { forget } from "./copies";
 import { ruleEditor } from "./lists";
-import { show, header, main, now, type Auto, type Page, type Settings, type Shield } from "./shell";
+import { show, header, main, now, type Age, type Auto, type Page, type Settings, type Shield } from "./shell";
+import { ageSelect } from "./age";
+import { FACE } from "./cleaning";
 import { updateRow } from "./update";
 
 const toggle = (on: boolean, change: (on: boolean) => unknown, label: string) =>
@@ -45,7 +47,7 @@ export function settingsPage(relabel: (lang: string) => Promise<unknown>, at = "
       group(t("set.general"), false, [opt(t("set.lang"), null, lang), opt(t("set.theme"), null, theme), check("login"), check("tray_title")]),
       group(t("rule.button"), false, [check("notify"), v.notify && h("div", { class: "opt" }, ruleEditor(v.rule, (rule) => attempt(() => call("set_rule", { rule })))), v.notify && quiet, v.notify && opt(t("set.low"), null, low)]),
       group(t("shield.title"), t("shield.hint"), [...(["keys", "photos", "bases"] as const).map((k) => opt(t(`shield.${k}_name`), t(`shield.${k}_hint`), toggle(v.shield[k], (on) => guard({ [k]: on }), t(`shield.${k}_name`)))), mine]),
-      group(t("nav.clean"), false, [autoEditor(v.auto)]),
+      group(t("nav.clean"), false, [ageEditor(v.age), autoEditor(v.auto)]),
       group(t("set.data"), false, [
         opt(t("access.title"), t(now.st.full_access ? "access.on" : "access.text"), !now.st.full_access && h("button", { class: "primary", onclick: () => show("access") }, t("access.open"))),
         googleEditor(),
@@ -84,6 +86,22 @@ function googleEditor() {
   row.hidden = true;
   void draw();
   return row;
+}
+
+/** Давность: общий срок и свои для отдельных видов. */
+function ageEditor(rule: Age) {
+  const save = () => attempt(() => call("set_age", { age: rule }));
+  const kinds = Object.keys(FACE).filter((k) => k !== "trash");
+  const own = Object.keys(rule.kinds).length > 0;
+  const box = h("div", { class: "opt col" });
+  const draw = () => box.replaceChildren(
+    h("div", { class: "row" }, h("span", { class: "grow1" }, t("age.title"), h("p", { class: "muted" }, t("age.hint"))), ageSelect(rule.all, t("age.title"), (n) => { rule.all = n; draw(); void save(); })),
+    h("details", { open: own || opened, ontoggle: (e: Event) => (opened = (e.target as HTMLDetailsElement).open) }, h("summary", null, t("age.kinds")),
+      h("div", { class: "rule" }, kinds.map((k) => h("div", { class: "row" }, h("span", { class: "grow1" }, t("junk." + k)),
+        ageSelect(rule.kinds[k] ?? -1, t("junk." + k), (n) => { if (n < 0) delete rule.kinds[k]; else rule.kinds[k] = n; draw(); void save(); }, true))))));
+  let opened = false;
+  draw();
+  return box;
 }
 
 /** Автоочистка выключена, пока человек сам её не включит, и сразу видно, что она заберёт. */

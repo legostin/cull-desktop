@@ -2,7 +2,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { report } from "./cleaning";
 import { bringBack, offload } from "./cloud";
-import { act, blank, by, entry, figure, guard, listing, picture, reveal, sorter, waiting } from "./kit";
+import { act, blank, by, entry, figure, guard, listing, look, picture, reveal, sorter, waiting } from "./kit";
 import { ago, attempt, base_name, call, confirm, h, num, path, say, size, t, toast, type Msg } from "./lib";
 import type { Outcome, Page } from "./shell";
 
@@ -51,7 +51,7 @@ export function dupesPage(main: HTMLElement, top: Top): Page {
           return entry({
             lead: h("input", { type: "checkbox", "aria-label": c.path, checked: picked.has(c.path), disabled: last, onchange: () => { picked.has(c.path) ? picked.delete(c.path) : picked.add(c.path); draw(); } }),
             pic: picture(c.path, false), name: base_name(c.path), tag: i === 0 && h("span", { class: "tag" }, t("dupes.oldest")), at: c.path, meta: ago(c.mtime), size: g.size,
-            acts: [act("cloud", t("cloud.send"), () => offload(c.path, g.size)), reveal(c.path)],
+            acts: [act("cloud", t("cloud.send"), () => offload(c.path, g.size)), look(c.path), reveal(c.path)],
           });
         }))))));
     body.scrollTop = y;

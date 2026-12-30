@@ -154,23 +154,42 @@
     ...(days > 1 ? [change("Movies/Drone", 9.6, [["flight-2.mov", 7.4, "video"]]), change("Library/Caches/com.example.browser", 3.1)] : [change("Library/Caches/com.example.browser", 5.1)]),
   ].filter((g) => g.now - g.before > 3e8);
 
-  const settings = { lang: "auto", lang_now: q.get("lang") || "en", theme: "auto", notify: true, tray_title: true, rule: { gb: 5, percent: 20, both: true, hours: 24 }, quiet: [], shield: { keys: true, photos: true, bases: true, own: [] }, low_gb: 20, auto: { on: false, days: 14, free_gb: 0 }, update: true, login: true };
+  const settings = { lang: "auto", lang_now: q.get("lang") || "en", theme: "auto", notify: true, tray_title: true, rule: { gb: 5, percent: 20, both: true, hours: 24 }, quiet: [], shield: { keys: true, photos: true, bases: true, own: [] }, low_gb: 20, age: { all: 0, kinds: {} }, auto: { on: false, days: 14, free_gb: 0 }, update: true, login: true };
+  const inner = (kind, path, title, size, days, level, what, why, extra = {}) => ({ path, title, kind, size: Math.round(size * G), mtime: now - days * DAY, level, what, why: [m(why)], branch: null, picked: false, done: false, busy: null, ...extra });
+  let direct = [
+    inner("docker", "docker:cache", "Build cache", 11.2, 6, "safe", m("what.docker_cache"), "why.docker_cache"),
+    inner("docker", "docker:image/1", "shop-app:dev", 2.4, 70, "review", m("what.docker_image"), "why.docker_image"),
+    inner("docker", "docker:image/2", "4f1c9a7be210", 1.3, 95, "safe", m("what.docker_dangling"), "why.docker_dangling"),
+    inner("docker", "docker:volume/1", "shop_pgdata", 3.1, 210, "blocked", m("what.docker_volume"), "why.docker_volume"),
+    inner("simulator", "simulator:runtime/1", "iOS 18.4", 7.9, 130, "review", m("what.sim_runtime", { name: "iOS 18.4" }), "why.sim_runtime"),
+    inner("simulator", "simulator:device/1", "iPhone 15, iOS 17.2", 2.2, 240, "safe", m("what.sim_lost", { name: "iPhone 15, iOS 17.2" }), "why.sim_lost"),
+  ];
+  const aged = (v) => v.map((i) => {
+    const days = i.kind === "trash" ? 0 : settings.age.kinds[i.kind] ?? settings.age.all, young = days > 0 && now - i.mtime < days * DAY;
+    return { ...i, young, picked: i.picked && !young };
+  });
+  const search = ({ text }) => {
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+    const v = [...nodes.values()].filter((n) => n.name && words.length && words.every((w) => n.name.toLowerCase().includes(w)));
+    return { hits: v.map((n, i) => ({ path: n.path, size: n.size, mtime: now - (i + 1) * 5 * DAY, dir: !!n.dir })).sort((a, b) => b.size - a.size), total: v.length };
+  };
   const out = (path) => ({ path, size: drop(path), error: null, soft: [] });
   const icons = window.parent.ICONS ?? {};
   const api = {
     settings: () => settings,
     status: () => ({ disk: { total: TOTAL, used: used(), free: TOTAL - used() }, files: 1284306, outside: OUT, scanned_at: now - 120, scanning: false, ready: true, full_access: true, home: HOME, reclaim: junk.filter((i) => i.picked && i.level === "safe").reduce((a, i) => a + i.size, 0), trash, low: false, forecast: { state: "full", days: 41, per_day: 1.6 * G } }),
-    version: () => ({ now: "0.1.1", new: null, notes: null }),
+    version: () => ({ now: "0.2.0", new: null, notes: null }),
     icon: ({ key }) => icons[key.endsWith(".app") ? "app" : key] ?? icons[""] ?? "",
-    junk: () => junk, big_files: big, denied: () => [], alerts: () => [[now - 5400, { growth: grown(1)[0] }]].filter((a) => a[1].growth?.causes.length),
+    junk: () => aged(junk), big_files: () => aged(big()), direct: () => ({ items: aged(direct), asleep: false }), set_age: ({ age }) => { settings.age = age; }, search, search_small: () => ({ hits: [], total: 0 }), denied: () => [], alerts: () => [[now - 5400, { growth: grown(1)[0] }]].filter((a) => a[1].growth?.causes.length),
     treemap, inside: ({ path }) => ({ kinds: kinds(at(path)), children: at(path).kids.map((k, i) => ({ name: k.name, size: k.size, files: 100, mtime: now - (i + 1) * 3 * DAY, dir: k.dir, denied: false })).sort((a, b) => b.size - a.size) }),
     copies: ({ path }) => [path.includes(".dmg") || path.includes(".ollama") ? { level: "maybe", list: [m("copy.web", { host: "example.com" })] } : path.includes("Pods") ? { level: "yes", list: [m("copy.git")] } : { level: "no", list: [m("copy.none")] }, null],
     history, growth: ({ days }) => [now - days * DAY, grown(days)],
     changes: ({ days }) => ({ since: now - days * DAY, before: history({ days })[0].value, now: used(), grown: grown(days), shrunk: days > 1 ? [change("Downloads", 9.8), change("Library/Logs/Studio", 2.3)] : [] }),
     cloud_jobs: () => [], google_link: () => null,
-    clean: async ({ paths }) => { await new Promise((r) => setTimeout(r, 350)); return paths.map(out); },
+    clean: async ({ paths }) => { await new Promise((r) => setTimeout(r, 350)); const gone = direct.filter((i) => paths.includes(i.path)); direct = direct.filter((i) => !gone.includes(i)); return paths.map((p) => { const i = gone.find((x) => x.path === p); return i ? { path: p, size: i.size, error: null, soft: [] } : out(p); }); },
     trash_path: ({ path }) => out(path),
   };
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
   window.__TAURI_INTERNALS__ = {
     invoke: async (cmd, args) => (cmd.startsWith("plugin:") ? 1 : api[cmd] ? structuredClone(await api[cmd](args ?? {})) : null),
     transformCallback: () => 1,

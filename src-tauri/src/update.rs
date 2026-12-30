@@ -1,4 +1,4 @@
-//! Новые версии: проверка раз в сутки, установка только по кнопке.
+//! Новые версии: проверка при запуске и раз в сутки, установка только по кнопке.
 //! Файл обновления подписан ключом разработчика приложения, без верной подписи он не установится.
 use crate::state::App;
 use crate::{i18n, notify, offload};
@@ -38,20 +38,27 @@ pub async fn check(app: &AppHandle) -> Result<(), Msg> {
     Ok(())
 }
 
-/// Фоновая проверка. О каждой версии сообщает один раз.
-pub fn daily(app: &AppHandle, s: &App) {
+/// Проверка без участия человека: при каждом запуске и раз в сутки. О каждой версии сообщает один раз.
+pub fn look(app: &AppHandle, s: &App, launch: bool) {
     let last: i64 = s.setting("update_last", "0").parse().unwrap_or(0);
-    if s.setting("update", "1") != "1" || now() - last < 86_400 {
+    if s.setting("update", "1") != "1" || (!launch && now() - last < 86_400) {
+        return;
+    }
+    // Сразу после входа в систему сети может ещё не быть. Неудачу не запоминаем: через час попробуем снова.
+    let mut ok = tauri::async_runtime::block_on(check(app)).is_ok();
+    if !ok && launch {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        ok = tauri::async_runtime::block_on(check(app)).is_ok();
+    }
+    if !ok {
         return;
     }
     let _ = s.history.lock().unwrap().set("update_last", &now().to_string());
-    if tauri::async_runtime::block_on(check(app)).is_err() {
-        return;
-    }
     let v = version(app);
-    if let Some(new) = v.new.filter(|n| *n != s.setting("update_told", "")) {
+    let Some(new) = v.new else { return };
+    let _ = app.emit("changed", ());
+    if new != s.setting("update_told", "") {
         let _ = s.history.lock().unwrap().set("update_told", &new);
-        let _ = app.emit("changed", ());
         notify::show("update", &i18n::t("update.found", &[("version", &new)]), &i18n::t("update.found_body", &[]));
     }
 }

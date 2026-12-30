@@ -45,7 +45,8 @@ fn how(k: Kind) -> How {
         Kind::Xcode | Kind::Worktree | Kind::Backup | Kind::AgentHistory => How { recent: true, ..no },
         Kind::Artifact => How { recent: true, near: true, repos: true, ..no },
         Kind::Download | Kind::BigFile => How::ALL,
-        Kind::Trash => no,
+        // Docker и симуляторы удаляют они сами, сюда их пути не попадают.
+        Kind::Trash | Kind::Docker | Kind::Simulator => no,
     }
 }
 
@@ -217,6 +218,18 @@ fn make_writable(dir: &Path) {
     }
 }
 
+/// Docker и симуляторы: их удаляет сама программа, и только навсегда.
+fn direct(i: &Item, home: &str, forever: bool) -> Result<Option<(String, u64)>, Msg> {
+    if i.level == Level::Blocked {
+        return Err(i.why.first().cloned().unwrap_or("err.protected".into()));
+    }
+    if !forever {
+        return Err("err.no_trash".into());
+    }
+    if i.kind == Kind::Docker { crate::docker::remove(&i.path, home)? } else { crate::simulators::remove(&i.path)? }
+    Ok(None)
+}
+
 /// `sure`: причины, которые человек прочитал и принял, по путям. Стирая навсегда, их не учитываем.
 pub fn clean(items: &[Item], guard: &Guard, forever: bool, sure: &HashMap<String, Vec<String>>, mut step: impl FnMut(usize, &Outcome)) -> Vec<Outcome> {
     let mut out: Vec<Outcome> = Vec::with_capacity(items.len());
@@ -226,6 +239,8 @@ pub fn clean(items: &[Item], guard: &Guard, forever: bool, sure: &HashMap<String
         };
         let done = if out.iter().find(inside).is_some() {
             continue; // уже ушло вместе с родителем
+        } else if i.kind.direct() {
+            direct(i, &guard.home, forever).map_err(Refusal::from)
         } else {
             check_item(i, &guard.home)
                 .map_err(Refusal::from)

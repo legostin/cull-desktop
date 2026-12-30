@@ -101,6 +101,7 @@ export function homePage(): Page {
   const drawFinds = async () => {
     let big: Item[];
     [items, big] = await Promise.all([call<Item[]>("junk"), call<Item[]>("big_files")]);
+    [items, big] = [items.filter((i) => !i.young), big.filter((i) => !i.young)];
     const list: { size: number; row: (top: number) => Node }[] = [];
     for (const k of ORDER) {
       const v = items.filter((i) => i.kind === k && i.level === "safe" && !i.busy);

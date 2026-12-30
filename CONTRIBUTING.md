@@ -35,6 +35,18 @@ The built app is `target/release/bundle/macos/Cull Desktop.app`, the disk image 
 - Everything is checked again right before removal: whether it is the same item, whether the folder is stored in git, whether new work has appeared in the worktree.
 - Worktrees are never ticked automatically. One with unsaved work cannot be deleted permanently, only moved to the Trash.
 
+## Docker and simulators
+
+- `docker.rs` talks to the engine on this Mac through its socket, never to a remote one. It offers the build cache and images that no container uses, even a stopped one, and asks the engine again right before deleting. Volumes are only shown.
+- `simulators.rs` uses `simctl` from the selected Xcode. A running device is never deleted.
+- Neither has a Trash, so they are deleted only by the button in their own group. They are never ticked and automatic cleanup skips them.
+
+## Age, search
+
+- `age.rs` hides findings newer than the chosen period. They are not ticked and automatic cleanup skips them. An item with an unknown date counts as new.
+- `search.rs` looks through the tree in memory, which holds folders and files from 1 MB. Smaller files are found by the file system itself (`searchfs`), only when asked.
+- `look.rs` opens the system Quick Look panel.
+
 ## AI agents, apps, cloud
 
 - `agents.rs` knows the folders of Claude, Codex and other agents. Session history is never ticked for cleanup automatically.
@@ -67,7 +79,9 @@ The name people see is set in `productName` (`src-tauri/tauri.conf.json`) and in
 2. `scripts/release.sh "What's new"` builds a signed DMG, an update archive and `latest.json` in `release/`. It publishes nothing itself.
 3. Publish the files with the command the script prints at the end.
 
-Once a day the app reads `latest.json` from the latest release, and it installs the update when you press the button. The archive is verified with the update key. The private half of the key is kept outside the repository, in `~/.config/space-safer/update.key`, and its password is in the Keychain. If the key is lost, installed copies can no longer update.
+4. `scripts/cask.sh /path/to/homebrew-tap` updates the Homebrew cask. Commit and push it there.
+
+At launch and once a day the app reads `latest.json` from the latest release, and it installs the update when you press the button. The archive is verified with the update key. The private half of the key is kept outside the repository, in `~/.config/space-safer/update.key`, and its password is in the Keychain. If the key is lost, installed copies can no longer update.
 
 ## Testing on a separate folder
 

@@ -496,3 +496,96 @@ mod tests {
         std::fs::remove_file(f).unwrap();
     }
 }
+
+#[repr(C)]
+struct SearchBlock {
+    returnattrs: *const AttrList,
+    returnbuffer: *mut u8,
+    returnbuffersize: usize,
+    maxmatches: libc::c_ulong,
+    timelimit: libc::timeval,
+    searchparams1: *const u8,
+    sizeofsearchparams1: usize,
+    searchparams2: *const u8,
+    sizeofsearchparams2: usize,
+    searchattrs: AttrList,
+}
+unsafe extern "C" {
+    fn searchfs(path: *const libc::c_char, block: *mut SearchBlock, matches: *mut libc::c_ulong, script: u32, options: u32, state: *mut u8) -> libc::c_int;
+}
+
+/// Все файлы тома, в имени которых есть `part`: поиск ведёт сама файловая система.
+/// `hit` получает полный путь и отвечает, продолжать ли. `stop` проверяется и тогда, когда ничего не находится.
+pub fn find_names(mount: &str, part: &str, mut hit: impl FnMut(String) -> bool, stop: &impl Fn() -> bool) -> io::Result<()> {
+    const ATTR_CMN_FSID: u32 = 4;
+    const ATTR_CMN_OBJID: u32 = 0x20;
+    const START: u32 = 1;
+    const PARTIAL: u32 = 2;
+    const FILES: u32 = 8;
+    let list = |common| AttrList { bitmapcount: 5, reserved: 0, common, vol: 0, dir: 0, file: 0, fork: 0 };
+    let c = CString::new(mount)?;
+    // Длина, ссылка на имя (смещение от самой ссылки и длина) и само имя с нулём на конце.
+    let mut want = vec![0u8; 12];
+    want.extend_from_slice(part.as_bytes());
+    want.push(0);
+    want.resize(want.len().next_multiple_of(4), 0);
+    let all = want.len() as u32;
+    want[0..4].copy_from_slice(&all.to_ne_bytes());
+    want[4..8].copy_from_slice(&8i32.to_ne_bytes());
+    want[8..12].copy_from_slice(&(part.len() as u32 + 1).to_ne_bytes());
+    let give = list(ATTR_CMN_FSID | ATTR_CMN_OBJID);
+    let mut found = vec![0u8; 64 * 1024];
+    let mut state = [0u8; 556];
+    let mut block = SearchBlock {
+        returnattrs: &give,
+        returnbuffer: found.as_mut_ptr(),
+        returnbuffersize: found.len(),
+        maxmatches: 1000,
+        // Короткими шагами, чтобы поиск можно было остановить.
+        timelimit: libc::timeval { tv_sec: 0, tv_usec: 300_000 },
+        searchparams1: want.as_ptr(),
+        sizeofsearchparams1: want.len(),
+        searchparams2: want.as_ptr(),
+        sizeofsearchparams2: want.len(),
+        searchattrs: list(ATTR_CMN_NAME),
+    };
+    let mut options = START | PARTIAL | FILES;
+    let mut again = 0;
+    loop {
+        let mut n: libc::c_ulong = 0;
+        // SAFETY: все указатели живут до конца вызова, размеры переданы вместе с ними.
+        let r = unsafe { searchfs(c.as_ptr(), &mut block, &mut n, 0x0800_0103, options, state.as_mut_ptr()) };
+        let err = io::Error::last_os_error().raw_os_error().unwrap_or(0);
+        options &= !START;
+        if r != 0 && err == libc::EBUSY && again < 5 {
+            // Каталог изменился, пока мы искали: начинаем сначала, повторы отсеет тот, кто спрашивал.
+            again += 1;
+            options |= START;
+            continue;
+        }
+        if r != 0 && err != libc::EAGAIN {
+            return Err(io::Error::from_raw_os_error(err));
+        }
+        let mut at = 0;
+        for _ in 0..n {
+            if at + 20 > found.len() {
+                break;
+            }
+            let len = u32_at(&found, at) as usize;
+            // SAFETY: fsid_t это два i32, буфер проверен на длину.
+            let fsid: libc::fsid_t = unsafe { std::ptr::read_unaligned(found[at + 4..].as_ptr().cast()) };
+            let id = u64_at(&found, at + 12);
+            at += len.max(20);
+            let mut buf = [0u8; 4096];
+            let got = unsafe { fsgetpath(buf.as_mut_ptr().cast(), buf.len(), &fsid, id) };
+            let end = buf.iter().position(|b| *b == 0).unwrap_or(0);
+            let Some(path) = (got > 0).then(|| String::from_utf8(buf[..end].to_vec()).ok()).flatten() else { continue };
+            if !hit(path) {
+                return Ok(());
+            }
+        }
+        if r == 0 || stop() {
+            return Ok(());
+        }
+    }
+}

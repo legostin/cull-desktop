@@ -2,12 +2,14 @@
 /// Имя, которое видит человек. То же стоит в tauri.conf.json, совпадение проверяет тест.
 pub const NAME: &str = "Cull Desktop";
 
+pub mod age;
 pub mod agents;
 pub mod apps;
 pub mod auto;
 pub mod clean;
 pub mod cloud;
 pub mod copies;
+pub mod docker;
 pub mod dupes;
 pub mod engine;
 pub mod gdrive;
@@ -21,7 +23,10 @@ pub mod kind;
 pub mod layout;
 pub mod msg;
 pub mod pack;
+pub mod run;
 pub mod scan;
+pub mod search;
+pub mod simulators;
 pub mod slice;
 pub mod sys;
 pub mod tree;
