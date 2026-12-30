@@ -34,7 +34,7 @@ try {
   <main id="top" class="hero wide">
     <section class="say">
       <h1>See what fills your Mac, and what can safely go</h1>
-      <div><p>Cull Desktop maps the disk, explains every item it offers to remove, and warns you when a folder suddenly grows.</p><a class="get" href="https://github.com/legostin/cull-desktop/releases/latest">Download for macOS</a><p class="req">macOS 13 or later, Apple silicon, version 0.1.1</p></div>
+      <div><p>Cull Desktop maps the disk, explains every item it offers to remove, and warns you when a folder suddenly grows.</p><a class="get" href="https://github.com/legostin/cull-desktop/releases/latest">Download for macOS</a><p class="req">macOS 13 or later, Apple silicon, version 0.2.0</p></div>
     </section>
     <section class="demo" aria-label="Disk map with sample data">
       <div id="map"></div>
@@ -112,7 +112,7 @@ try {
 <section class="band soft">
   <div class="wide">
     <h2>The rest of the job</h2>
-    <div class="more"><div><h3>Remove apps with their leftovers</h3><p>Leftovers are matched by the app’s exact identifier. Its documents and settings stay unless you tick them.</p></div><div><h3>Find duplicates</h3><p>Compares the contents of files over 10 MB in your personal folders. One copy always stays.</p></div><div><h3>Move large files to iCloud</h3><p>The original goes to the Trash only after macOS confirms that every file is uploaded.</p></div><div><h3>Clean on a schedule</h3><p>Once a day, only caches, logs and build results, and only to the Trash. Off until you turn it on.</p></div><div><h3>Compare and forecast</h3><p>What grew and shrank in a day, a week or a month, and when the disk fills up at this rate.</p></div><div><h3>Keep an eye on it</h3><p>Free space in the menu bar, and charts for the folders you choose to track.</p></div></div>
+    <div class="more"><div><h3>Remove apps with their leftovers</h3><p>Leftovers are matched by the app’s exact identifier. Its documents and settings stay unless you tick them.</p></div><div><h3>Clear Docker and simulators</h3><p>Build cache, images no container uses, and old Xcode simulators. Volumes are only shown, because they often hold databases.</p></div><div><h3>Search the whole disk</h3><p>Large files and folders appear as you type. Press Space to look inside a file.</p></div><div><h3>Show only the old</h3><p>Unchanged for a week, two months, a year or your own period, separately for builds, worktrees and other kinds.</p></div><div><h3>Find duplicates</h3><p>Compares the contents of files over 10 MB in your personal folders. One copy always stays.</p></div><div><h3>Move large files to iCloud</h3><p>The original goes to the Trash only after macOS confirms that every file is uploaded.</p></div><div><h3>Clean on a schedule</h3><p>Once a day, only caches, logs and build results, and only to the Trash. Off until you turn it on.</p></div><div><h3>Compare and forecast</h3><p>What grew and shrank in a day, a week or a month, and when the disk fills up at this rate.</p></div><div><h3>Keep an eye on it</h3><p>Free space in the menu bar, and charts for the folders you choose to track.</p></div></div>
   </div>
 </section>
 
@@ -128,7 +128,8 @@ try {
   <div class="wide">
     <h2>After the first scan, it reads only what changed</h2>
     <dl><div><dt>22 s</dt><dd>first scan of 4.6 million files on the developer’s Mac</dd></div><div><dt>10 min</dt><dd>between checks of changed folders while the window is closed</dd></div><div><dt>13</dt><dd>interface languages</dd></div></dl>
-    <div class="fin"><p>The whole disk is read again once a week, or when macOS loses track of changes. To see everything, the app needs Full Disk Access: without it, macOS hides Documents, Downloads, Photos and some app data. The scan stays on your Mac: the app has no telemetry.</p><div><a class="get" href="https://github.com/legostin/cull-desktop/releases/latest">Download for macOS</a><p class="req">macOS 13 or later, Apple silicon, version 0.1.1</p></div></div>
+    <div class="fin"><p>The whole disk is read again once a week, or when macOS loses track of changes. To see everything, the app needs Full Disk Access: without it, macOS hides Documents, Downloads, Photos and some app data. The scan stays on your Mac: the app has no telemetry.</p><div><a class="get" href="https://github.com/legostin/cull-desktop/releases/latest">Download for macOS</a><p class="req">macOS 13 or later, Apple silicon, version 0.2.0</p></div></div>
+    <p class="note2">Homebrew: <code>brew install --cask legostin/tap/cull-desktop</code></p>
   </div>
 </section>
 

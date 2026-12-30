@@ -21,7 +21,9 @@ Every finding says what it is and what happens without it. Things your Mac can r
 
 ![Cleanup: opening a group, reading the explanation, moving items to the Trash](docs/clean-en.gif)
 
-It finds app and package manager caches, build results, logs, old installers, Xcode archives, device backups, AI models and large files you have not touched for 90 days.
+It finds app and package manager caches, build results, logs, old installers, Xcode archives, device backups, AI models and large files you have not touched for 90 days. It also shows the Docker build cache and unused images, and the Xcode simulators you no longer need.
+
+Only want the old stuff? Show what has not changed for a week, two months, a year or any period you like, with separate limits for builds, worktrees and every other kind.
 
 ## Know what grew, and why
 
@@ -41,13 +43,14 @@ You also see how much space Claude Code, Codex, Cursor and other agents take. Se
 
 - **Move to iCloud.** Send large files and whole projects, several at once. The original goes to the Trash only after macOS confirms the upload.
 - **Remove apps with their leftovers.** Documents and settings stay unless you tick them.
+- **Search the whole disk.** Large files and folders appear as you type. Press Space to look inside a file without opening it.
 - **Find duplicates.** Files are compared by content, and one copy always stays.
 - **Clean on a schedule.** Only caches, logs and build results, and only to the Trash. Off until you turn it on.
 - **Watch from the menu bar.** Free space at a glance, and charts for the folders you track.
 
 ## Careful by design
 
-- **Trash first.** The cleaning log can put items back while they are still in the Trash.
+- **Trash first.** Docker data and simulators are the exception: they are deleted right away, only by their own button. The cleaning log can put items back while they are still in the Trash.
 - **Checked twice.** Each item is checked again right before removal, in case something changed since the scan.
 - **Protected places.** Keys, passwords, photos and databases are protected from the start. Add your own folders in one click.
 - **Easy on the SSD.** After the first scan it reads only what changed, with a full rescan once a week.
@@ -55,7 +58,7 @@ You also see how much space Claude Code, Codex, Cursor and other agents take. Se
 
 ## Get started
 
-1. [Download the latest version](https://github.com/legostin/cull-desktop/releases/latest) and drag it to Applications.
+1. [Download the latest version](https://github.com/legostin/cull-desktop/releases/latest) and drag it to Applications, or run `brew install --cask legostin/tap/cull-desktop`.
 2. Open it and allow Full Disk Access when it asks. Without it, macOS hides Documents, Downloads, Photos and some app data.
 3. Look at the map.
 

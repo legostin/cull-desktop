@@ -145,6 +145,7 @@ try {
     <h2>${t.end.h}</h2>
     <dl>${t.end.figs.map(([v, x]) => `<div><dt>${v}</dt><dd>${x}</dd></div>`).join("")}</dl>
     <div class="fin"><p>${t.end.access}</p><div>${get}${req}</div></div>
+    <p class="note2">Homebrew: <code>brew install --cask legostin/tap/cull-desktop</code></p>
   </div>
 </section>
 

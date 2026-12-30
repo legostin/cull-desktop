@@ -61,6 +61,9 @@ export const en = {
     h: "The rest of the job",
     items: [
       ["Remove apps with their leftovers", "Leftovers are matched by the app’s exact identifier. Its documents and settings stay unless you tick them."],
+      ["Clear Docker and simulators", "Build cache, images no container uses, and old Xcode simulators. Volumes are only shown, because they often hold databases."],
+      ["Search the whole disk", "Large files and folders appear as you type. Press Space to look inside a file."],
+      ["Show only the old", "Unchanged for a week, two months, a year or your own period, separately for builds, worktrees and other kinds."],
       ["Find duplicates", "Compares the contents of files over 10 MB in your personal folders. One copy always stays."],
       ["Move large files to iCloud", "The original goes to the Trash only after macOS confirms that every file is uploaded."],
       ["Clean on a schedule", "Once a day, only caches, logs and build results, and only to the Trash. Off until you turn it on."],
@@ -147,6 +150,9 @@ export const ru = {
     h: "Что ещё умеет",
     items: [
       ["Удаляет приложения вместе с остатками", "Остатки ищет по точному идентификатору. Документы и настройки приложения остаются, если вы их не отметите."],
+      ["Чистит Docker и симуляторы", "Кеш сборки, образы, которые не нужны контейнерам, и старые симуляторы Xcode. Тома только показывает: в них часто лежат базы данных."],
+      ["Ищет по всему диску", "Большие файлы и папки появляются, пока вы печатаете. Пробел показывает содержимое файла."],
+      ["Показывает только старое", "Не менялось неделю, два месяца, год или ваш срок. Для сборок, worktrees и других видов его можно задать отдельно."],
       ["Находит дубликаты", "Сравнивает содержимое файлов от 10 МБ в личных папках. Одна копия всегда остаётся."],
       ["Выгружает большие файлы в iCloud", "Оригинал уходит в Корзину, только когда macOS подтвердит, что отправлены все файлы."],
       ["Убирает по расписанию", "Раз в сутки, только кеши, журналы и результаты сборки, и только в Корзину. Выключено, пока вы не включите."],
