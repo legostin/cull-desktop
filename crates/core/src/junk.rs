@@ -1,4 +1,5 @@
 //! Поиск мусора по готовому дереву: без повторного чтения диска, за миллисекунды.
+use crate::kind;
 use crate::git;
 use crate::msg::Msg;
 use crate::tree::*;
@@ -22,14 +23,24 @@ pub enum Kind {
     AgentHistory,
     Docker,
     Simulator,
+    Model,
+    Capture,
+    Dump,
+    Vm,
 }
 
-impl Kind {
-    /// Живёт не папкой на диске, а внутри чужой программы: Корзины для него нет.
-    pub fn direct(self) -> bool {
-        matches!(self, Kind::Docker | Kind::Simulator)
+impl Item {
+    /// Живёт не одной папкой, а внутри чужой программы: Корзины для него нет.
+    pub fn direct(&self) -> bool {
+        !self.path.starts_with('/')
+    }
+    /// Отдельный файл журнала, а не папка журналов программы.
+    pub fn log_file(&self) -> bool {
+        self.kind == Kind::Logs && self.what.code == "what.log_file"
     }
 }
+
+
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -110,7 +121,7 @@ const FIXED: &[Fixed] = &[
     f(".cocoapods/repos", DevCache, false, Safe, "CocoaPods", "why.redownload"),
     f(".pub-cache/hosted", DevCache, false, Safe, "Dart, Flutter", "why.redownload"),
     f(".cache", DevCache, true, Review, "", "why.big_download"),
-    f(".ollama/models", DevCache, false, Review, "Ollama", "why.big_download"),
+    f(".cache/huggingface", DevCache, true, Review, "", "why.big_download"),
     f("Library/Developer/Xcode/DerivedData", Xcode, true, Safe, "", "why.rebuild"),
     f("Library/Developer/Xcode/iOS DeviceSupport", Xcode, true, Safe, "", "why.device"),
     f("Library/Developer/Xcode/watchOS DeviceSupport", Xcode, true, Safe, "", "why.device"),
@@ -129,8 +140,7 @@ fn about(path: &str, title: &str) -> Msg {
         ".npm/_npx" => "what.npx".into(),
         "Library/pnpm/store" => "what.store".into(),
         ".m2/repository" => "what.maven".into(),
-        ".cache" => named("what.tool"),
-        ".ollama/models" => "what.ollama".into(),
+        ".cache" | ".cache/huggingface" => named("what.tool"),
         "Library/Developer/Xcode/DerivedData" => {
             // Xcode дописывает к имени проекта случайный хвост.
             Msg::new("what.derived").with("name", title.rsplit_once('-').map_or(title, |x| x.0))
@@ -173,6 +183,102 @@ fn artifact(name: &str, own: u16, parent: u16) -> &'static str {
     }
 }
 
+/// Модели Hugging Face и LM Studio, каждая отдельно. Модели Ollama делят файлы между собой, поэтому они в `ollama.rs`.
+fn models(t: &Tree, home: &str, put: &mut impl FnMut(u32, String, &'static str, &'static str)) {
+    let big = |i: &u32| t.nodes[*i as usize].size >= MIN && t.nodes[*i as usize].is_dir();
+    if let Some(hub) = t.find(&format!("{home}/.cache/huggingface/hub")) {
+        for i in t.children(hub).filter(big) {
+            // «models--org--name», внутри имени тоже бывают дефисы.
+            if let Some((kind, name)) = t.name(i).split_once("--") {
+                let set = kind == "datasets";
+                put(i, name.replacen("--", "/", 1), if set { "what.dataset" } else { "what.model" }, "why.model");
+            }
+        }
+    }
+    for root in [".lmstudio/models", ".cache/lm-studio/models"] {
+        let Some(root) = t.find(&format!("{home}/{root}")) else { continue };
+        for org in t.children(root).filter(big) {
+            for i in t.children(org).filter(big) {
+                put(i, format!("{}/{}", t.name(org), t.name(i)), "what.model", "why.model");
+            }
+        }
+    }
+}
+
+/// Виртуальные машины: только показываем, удалять их надо в самой программе.
+fn machines(t: &Tree, home: &str, put: &mut impl FnMut(u32, String, &'static str)) {
+    let big = |i: &u32| t.nodes[*i as usize].size >= MIN;
+    // Папка, расширение машины и программа.
+    for (dir, ext, app) in [
+        ("Parallels", ".pvm", "Parallels"),
+        ("Virtual Machines.localized", ".vmwarevm", "VMware Fusion"),
+        ("Library/Containers/com.utmapp.UTM/Data/Documents", ".utm", "UTM"),
+        ("VirtualBox VMs", "", "VirtualBox"),
+        (".tart/vms", "", "Tart"),
+        (".lima", "", "Lima"),
+    ] {
+        let Some(d) = t.find(&format!("{home}/{dir}")) else { continue };
+        for i in t.children(d).filter(big) {
+            let name = t.name(i);
+            if t.nodes[i as usize].is_dir() && !name.starts_with('_') && let Some(name) = name.strip_suffix(ext) {
+                put(i, format!("{name}, {app}"), "what.vm");
+            }
+        }
+    }
+    // Здесь один диск на все контейнеры и машины, по отдельности их снаружи не видно.
+    for (dir, app) in [("Library/Group Containers/HUAQ24HBR6.dev.orbstack", "OrbStack"), ("Library/Containers/com.docker.docker", "Docker Desktop"), (".colima", "Colima")] {
+        if let Some(i) = t.find(&format!("{home}/{dir}")).filter(big) {
+            put(i, app.into(), "what.vm_all");
+        }
+    }
+}
+
+/// Файл журнала по имени: server.log, server.log.1, server.log.gz.
+pub fn is_log(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    let Some((stem, _)) = low.strip_suffix(".log").map(|s| (s, "")).or_else(|| low.split_once(".log.")) else { return false };
+    // У баз данных и очередей (LevelDB, Kafka) имена из одних цифр: это не журнал, а сами данные.
+    stem.bytes().any(|b| b.is_ascii_alphabetic())
+        // server.log.db и подобное тоже данные.
+        && !matches!(kind::FILE_KINDS[kind::of(&low) as usize], "database" | "code" | "document")
+}
+
+/// Выгрузка базы данных: site.sql, site.sql.gz, backup.dump. Рабочий файл Redis (dump.rdb) сюда не входит.
+pub fn is_dump(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    let bare = [".gz", ".zst", ".xz", ".bz2", ".lz4", ".zip"].iter().find_map(|e| low.strip_suffix(e)).unwrap_or(&low);
+    [".sql", ".dump", ".pgdump", ".mysqldump"].iter().any(|e| bare.ends_with(e))
+}
+
+/// Крупные журналы и выгрузки баз в проектах и папках программ: всё, что лежит вне уже найденного.
+fn loose_files(t: &Tree, home: &str, found: &[Item]) -> Vec<(u32, Kind)> {
+    let known: std::collections::HashSet<&str> = found.iter().map(|i| i.path.as_str()).collect();
+    let skip: Vec<u32> = ["Library/Logs", "Library/Caches", ".Trash"].iter().filter_map(|p| t.find(&format!("{home}/{p}"))).collect();
+    let mut stack: Vec<u32> = t.find(home).into_iter().collect();
+    let mut out = Vec::new();
+    while let Some(i) = stack.pop() {
+        for c in t.children(i) {
+            let (n, name) = (&t.nodes[c as usize], t.name(c));
+            if n.size < MIN || skip.contains(&c) {
+                continue;
+            }
+            if !n.is_dir() {
+                if known.contains(t.path(c).as_str()) {
+                    continue;
+                }
+                if is_log(name) {
+                    out.push((c, Logs));
+                } else if is_dump(name) && !t.path(c)[home.len()..].starts_with("/Library/") {
+                    out.push((c, Dump));
+                }
+            } else if name != ".git" && !name.ends_with(".app") && !name.ends_with("library") && !known.contains(t.path(c).as_str()) {
+                stack.push(c);
+            }
+        }
+    }
+    out
+}
+
 /// Быстрая часть: только дерево, без обращений к диску и git.
 pub fn find(t: &Tree, home: &str, now: i64) -> Vec<Item> {
     let mut out = Vec::new();
@@ -189,7 +295,9 @@ pub fn find(t: &Tree, home: &str, now: i64) -> Vec<Item> {
             let n = &t.nodes[i as usize];
             let name = t.name(i);
             // Кеши самой системы macOS защищает и обслуживает сама.
-            if n.size < MIN || n.has(F_DENIED) || (r.kind == AppCache && name.starts_with("com.apple.")) {
+            if n.size < MIN || n.has(F_DENIED) || (r.kind == AppCache && name.starts_with("com.apple."))
+                // Модели показываем по одной, ниже.
+                || (r.path == ".cache" && matches!(name, "huggingface" | "lm-studio")) || (r.path == ".cache/huggingface" && name == "hub") {
                 continue;
             }
             let title = if r.each { name.to_string() } else { r.title.to_string() };
@@ -252,6 +360,14 @@ pub fn find(t: &Tree, home: &str, now: i64) -> Vec<Item> {
             }
             out.push(it);
         }
+    }
+    models(t, home, &mut |i, title, code, why| out.push(item(i, title.clone(), Model, Review, Msg::new(code).with("name", title), vec![why.into()], false)));
+    machines(t, home, &mut |i, title, code| out.push(item(i, title.clone(), Vm, Blocked, Msg::new(code).with("name", title), vec!["why.vm".into()], false)));
+    for (i, kind) in loose_files(t, home, &out) {
+        let parent = t.name(t.nodes[i as usize].parent);
+        let title = t.name(i).to_string();
+        let (what, why) = if kind == Dump { ("what.dump", "why.dump") } else { ("what.log_file", "why.log_file") };
+        out.push(item(i, title, kind, Review, Msg::new(what).with("name", parent), vec![why.into()], false));
     }
     out.sort_by_key(|i| std::cmp::Reverse(i.size));
     out
@@ -335,7 +451,7 @@ pub fn big_files(t: &Tree, home: &str, now: i64, min: u64, days: i64) -> Vec<Ite
             }
             if n.is_dir() {
                 stack.push(c);
-            } else if now - n.mtime as i64 > days * DAY {
+            } else if now - n.mtime as i64 > days * DAY && !is_log(t.name(c)) && !is_dump(t.name(c)) {
                 v.push(c);
             }
         }

@@ -42,3 +42,10 @@ impl Sums {
 pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
+
+/// Отпечаток списка: одинаковый список даёт одну и ту же строку.
+pub fn mark(v: impl IntoIterator<Item = impl std::fmt::Debug>) -> String {
+    let mut s = Sums::new();
+    v.into_iter().for_each(|x| s.add(format!("{x:?}\n").as_bytes()));
+    hex(&s.end().0)
+}

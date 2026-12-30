@@ -28,6 +28,10 @@ const ICONS = {
   copies: "M9 9h10.500v10.500H9zM15 9V4.500H4.500V15H9",
   clock: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M12 8v4.500l3 2",
   lock: "M6.500 11h11v8.500h-11zM9 11V8a3 3 0 0 1 6 0v3",
+  chip: "M7 7h10v10H7zM10 3.500V7M14 3.500V7M10 17v3.500M14 17v3.500M3.500 10H7M3.500 14H7M17 10h3.500M17 14h3.500",
+  photo: "M4 5.500h16v13H4zM4 15.500l4.500-4 4 3.500 3-2.500 4.500 4M15.500 9h.010",
+  data: "M5 6.500c0-1.700 3.100-3 7-3s7 1.300 7 3-3.100 3-7 3-7-1.300-7-3M5 6.500v11c0 1.700 3.100 3 7 3s7-1.300 7-3v-11M5 12c0 1.700 3.100 3 7 3s7-1.300 7-3",
+  screen: "M3.500 5h17v11h-17zM9 20h6M12 16v4",
   search: "M10.500 4.500a6 6 0 1 0 0 12 6 6 0 0 0 0-12M15 15l5 5",
   eye: "M3 12c2.200-4 5.300-6 9-6s6.800 2 9 6c-2.200 4-5.300 6-9 6s-6.800-2-9-6M12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5",
   ship: "M3.500 13h17l-2 5.500h-13zM6 13V9h12v4M9.500 9V5.500h5V9",
@@ -47,8 +51,46 @@ export function picture(p: string, dir = true): HTMLElement {
   const key = app ? p : dir ? "folder" : "." + (base_name(p).includes(".") ? base_name(p).split(".").pop()!.toLowerCase() : "");
   const img = h("img", { class: "pic", alt: "", width: 28, height: 28 });
   if (!pictures.has(key)) pictures.set(key, call<string>("icon", { key }).catch(() => ""));
-  void pictures.get(key)!.then((src) => { if (src) img.src = src; });
+  void pictures.get(key)!.then((src) => { if (src && !img.classList.contains("shot")) img.src = src; });
+  if (!dir && isMedia(p)) shoot(img, p, 64);
   return img;
+}
+
+export const isMedia = (p: string) => /\.(jpe?g|png|gif|hei[cf]|webp|tiff?|bmp|raw|cr[23]|nef|arw|dng|avif|svg|psd|mp4|mov|m4v|mkv|avi|webm|mpe?g|mts|m2ts|mp3|m4a|m4b|flac)$/i.test(p);
+
+/** Миниатюры: делаем только для строк на экране и не больше четырёх сразу, чтобы не нагружать диск. */
+const shots = new Map<string, string | null>();
+const queue: (() => Promise<void>)[] = [];
+let busy = 0;
+const pump = () => {
+  while (busy < 4 && queue.length) {
+    busy++;
+    void queue.shift()!().finally(() => { busy--; pump(); });
+  }
+};
+const waits = new WeakMap<Element, () => void>();
+const near = new IntersectionObserver((all) => all.forEach((e) => {
+  if (!e.isIntersecting) return;
+  near.unobserve(e.target);
+  waits.get(e.target)?.();
+}), { rootMargin: "120px" });
+
+/** Ставит в картинку миниатюру, когда та покажется на экране. Не вышло: остаётся значок. */
+export function shoot(img: HTMLImageElement, p: string, side: number) {
+  const key = side + p;
+  const put = () => { const src = shots.get(key); if (src) { img.classList.add("shot"); img.src = src; } };
+  if (shots.has(key)) return put();
+  waits.set(img, () => {
+    queue.push(async () => {
+      // Пока очередь дошла, человек мог уйти на другую страницу.
+      if (!img.isConnected) return;
+      if (!shots.has(key)) shots.set(key, await call<string | null>("thumb", { path: p, side }).catch(() => null));
+      if (shots.size > 400) shots.delete(shots.keys().next().value!);
+      put();
+    });
+    pump();
+  });
+  near.observe(img);
 }
 
 /** Кнопка из одного значка: подпись видна при наведении и слышна в VoiceOver. */

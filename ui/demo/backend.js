@@ -64,7 +64,6 @@
     ...[["browser", 0], ["music", 2], ["maps", 5], ["mail", 1]].map(([n, d]) => item(`${L}Caches/com.example.${n}`, `com.example.${n}`, "app_cache", "safe", m("what.app_cache", { name: `com.example.${n}` }), [m("why.app_cache")], d)),
     item(".npm/_cacache", "npm", "dev_cache", "safe", m("what.packages", { name: "npm" }), [m("why.redownload")], 3),
     item(".cargo/registry/cache", "Cargo registry/cache", "dev_cache", "safe", m("what.packages", { name: "Cargo registry/cache" }), [m("why.redownload")], 6),
-    item(".ollama/models", "Ollama", "dev_cache", "review", m("what.ollama"), [m("why.big_download")], 33),
     item(L + "Application Support/MobileSync/Backup/iPhone", "iPhone", "backup", "review", m("what.backup"), [m("why.backup")], 48),
     item(L + "Logs/Studio", "Studio", "logs", "safe", m("what.logs", { name: "Studio" }), [m("why.logs")], 4),
     item("Downloads/studio-installer.dmg", "studio-installer.dmg", "download", "review", m("what.installer"), [m("why.installer")], 75),
@@ -157,6 +156,12 @@
   const settings = { lang: "auto", lang_now: q.get("lang") || "en", theme: "auto", notify: true, tray_title: true, rule: { gb: 5, percent: 20, both: true, hours: 24 }, quiet: [], shield: { keys: true, photos: true, bases: true, own: [] }, low_gb: 20, age: { all: 0, kinds: {} }, auto: { on: false, days: 14, free_gb: 0 }, update: true, login: true };
   const inner = (kind, path, title, size, days, level, what, why, extra = {}) => ({ path, title, kind, size: Math.round(size * G), mtime: now - days * DAY, level, what, why: [m(why)], branch: null, picked: false, done: false, busy: null, ...extra });
   let direct = [
+    inner("model", "ollama:registry.ollama.ai/library/sample/8b", "sample:8b", 12.4, 33, "review", m("what.model", { name: "sample:8b" }), "why.model"),
+    inner("model", "ollama:registry.ollama.ai/library/sample/3b", "sample:3b", 6.6, 90, "review", m("what.model", { name: "sample:3b" }), "why.model"),
+    inner("vm", HOME + "/Parallels/Test.pvm", "Test, Parallels", 38, 60, "blocked", m("what.vm", { name: "Test, Parallels" }), "why.vm"),
+    inner("dump", HOME + "/projects/shop-app/backup.sql.gz", "backup.sql.gz", 1.8, 120, "review", m("what.dump", { name: "shop-app" }), "why.dump"),
+    inner("logs", HOME + "/projects/shop-app/server.log", "server.log", 0.9, 1, "review", m("what.log_file", { name: "shop-app" }), "why.log_file", { busy: "node" }),
+    inner("capture", HOME + "/Desktop/Screen Recording 1.mov", "Screen Recording 1.mov", 0.7, 45, "review", m("what.recording"), "why.capture"),
     inner("docker", "docker:cache", "Build cache", 11.2, 6, "safe", m("what.docker_cache"), "why.docker_cache"),
     inner("docker", "docker:image/1", "shop-app:dev", 2.4, 70, "review", m("what.docker_image"), "why.docker_image"),
     inner("docker", "docker:image/2", "4f1c9a7be210", 1.3, 95, "safe", m("what.docker_dangling"), "why.docker_dangling"),
@@ -173,6 +178,15 @@
     const v = [...nodes.values()].filter((n) => n.name && words.length && words.every((w) => n.name.toLowerCase().includes(w)));
     return { hits: v.map((n, i) => ({ path: n.path, size: n.size, mtime: now - (i + 1) * 5 * DAY, dir: !!n.dir })).sort((a, b) => b.size - a.size), total: v.length };
   };
+  /** Условные снимки: небо и горы разных цветов. */
+  const thumb = ({ path }) => {
+    const n = [...path].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
+    return "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 214"><linearGradient id="g" x2="0" y2="1"><stop stop-color="hsl(${n} 60% 62%)"/><stop offset="1" stop-color="hsl(${(n + 40) % 360} 70% 86%)"/></linearGradient><path fill="url(#g)" d="M0 0h320v214H0z"/><circle cx="${60 + (n % 200)}" cy="58" r="20" fill="#fff" opacity=".8"/><path fill="hsl(${n} 32% 38%)" d="M0 214V150l70-60 60 56 58-76 132 100v44z"/></svg>`);
+  };
+  const slice = ({ kinds, files }) => {
+    const v = [...nodes.values()].filter((n) => n.name && kinds.includes(n.kind) && (files ? !n.kids?.length : true));
+    return { total: v.reduce((a, n) => a + n.size, 0), pieces: v.map((n, i) => ({ path: n.path, size: n.size, mtime: now - (i + 1) * 9 * DAY, dir: !!n.dir, loose: false })).sort((a, b) => b.size - a.size).slice(0, 40) };
+  };
   const out = (path) => ({ path, size: drop(path), error: null, soft: [] });
   const icons = window.parent.ICONS ?? {};
   const api = {
@@ -180,7 +194,7 @@
     status: () => ({ disk: { total: TOTAL, used: used(), free: TOTAL - used() }, files: 1284306, outside: OUT, scanned_at: now - 120, scanning: false, ready: true, full_access: true, home: HOME, reclaim: junk.filter((i) => i.picked && i.level === "safe").reduce((a, i) => a + i.size, 0), trash, low: false, forecast: { state: "full", days: 41, per_day: 1.6 * G } }),
     version: () => ({ now: "0.2.0", new: null, notes: null }),
     icon: ({ key }) => icons[key.endsWith(".app") ? "app" : key] ?? icons[""] ?? "",
-    junk: () => aged(junk), big_files: () => aged(big()), direct: () => ({ items: aged(direct), asleep: false }), set_age: ({ age }) => { settings.age = age; }, search, search_small: () => ({ hits: [], total: 0 }), denied: () => [], alerts: () => [[now - 5400, { growth: grown(1)[0] }]].filter((a) => a[1].growth?.causes.length),
+    junk: () => aged(junk), big_files: () => aged(big()), direct: () => ({ items: aged(direct), asleep: false }), set_age: ({ age }) => { settings.age = age; }, search, slice, thumb, search_small: () => ({ hits: [], total: 0 }), denied: () => [], alerts: () => [[now - 5400, { growth: grown(1)[0] }]].filter((a) => a[1].growth?.causes.length),
     treemap, inside: ({ path }) => ({ kinds: kinds(at(path)), children: at(path).kids.map((k, i) => ({ name: k.name, size: k.size, files: 100, mtime: now - (i + 1) * 3 * DAY, dir: k.dir, denied: false })).sort((a, b) => b.size - a.size) }),
     copies: ({ path }) => [path.includes(".dmg") || path.includes(".ollama") ? { level: "maybe", list: [m("copy.web", { host: "example.com" })] } : path.includes("Pods") ? { level: "yes", list: [m("copy.git")] } : { level: "no", list: [m("copy.none")] }, null],
     history, growth: ({ days }) => [now - days * DAY, grown(days)],

@@ -2,7 +2,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { lineChart, spark, type Point } from "./charts";
 import { ageSelect } from "./age";
-import { chosen, cleanItems, FACE, isDirect, ORDER, report, sum, type Item } from "./cleaning";
+import { chosen, cleanItems, FACE, isDirect, isFile, ORDER, report, sum, type Item } from "./cleaning";
 import { offload } from "./cloud";
 import { copyTag } from "./copies";
 import { act, badge, blank, by, entry, figure, guard, listing, look, picture, reveal, seg, sorter, waiting } from "./kit";
@@ -39,7 +39,7 @@ export function cleanPage(at = ""): Page {
   const find = h("input", { type: "search", placeholder: t("clean.search"), "aria-label": t("clean.search"), oninput: () => draw() });
   const age = h("span");
   main.append(header(t("nav.clean"), t("hint.clean"), [h("button", { onclick: () => show("dupes") }, t("dupes.title")), h("button", { onclick: () => show("journal") }, t("journal.title"))]),
-    h("div", { class: "under-top" }, seg(LEVELS, level, (l) => t(l === "all" ? "clean.all" : l === "safe" ? "map.safe" : "map.review"), (l) => { level = l; draw(); }), h("div", { class: "row" }, find, age, order.el)), body, bar);
+    h("div", { class: "under-top" }, seg(LEVELS, level, (l) => t(l === "all" ? "clean.all" : l === "safe" ? "map.safe" : "map.review"), (l) => { level = l; only = undefined; draw(); }), h("div", { class: "row" }, find, age, order.el)), body, bar);
   let items: Item[] = [];
   let big: Item[] = [];
   /** Docker и симуляторы: приходят позже остального. */
@@ -56,9 +56,20 @@ export function cleanPage(at = ""): Page {
     return box;
   };
   const flip = (key: string) => { opened.has(key) ? opened.delete(key) : opened.add(key); draw(); };
+  /** Проходит вкладку, поиск и давность, то есть видно в списке. */
+  const fits = (i: Item) => {
+    const q = find.value.trim().toLowerCase();
+    return (all || !i.young) && (level === "all" || i.level === level) && (!q || i.title.toLowerCase().includes(q) || i.path.toLowerCase().includes(q));
+  };
+  /** Что уйдёт по кнопкам внизу. Скрытое фильтром сюда не попадает: удалять можно только то, что человек видит. */
+  const marked = () => items.filter((i) => isOn(i) && !i.young && fits(i));
+  /** Только отмеченное. Состав застывает при нажатии, чтобы снятая строка не исчезала под курсором. */
+  let only: Set<string> | undefined;
   const drawBar = () => {
-    const on = items.filter((i) => isOn(i) && !i.young);
-    bar.replaceChildren(h("p", null, figure(sum(on)), h("span", { class: "muted" }, t("clean.selected", { n: num(on.length) }))),
+    const on = marked(), hidden = items.filter((i) => isOn(i) && !i.young).length - on.length;
+    bar.replaceChildren(h("p", null, figure(sum(on)), h("span", { class: "muted" }, t("clean.selected", { n: num(on.length) })),
+      (only || on.length > 0) && h("button", { class: "link", "aria-pressed": String(!!only), onclick: () => { only = only ? undefined : new Set(on.map((i) => i.path)); body.scrollTop = 0; draw(); } }, t(only ? "clean.show_all" : "clean.show_marked")),
+      hidden > 0 && h("span", { class: "muted aside-note" }, t("clean.marked_hidden", { n: num(hidden) }))),
       h("button", { class: "danger ghost", disabled: !on.length, onclick: () => run(true) }, t("clean.forever")),
       h("button", { class: "primary", disabled: !on.length, onclick: () => run(false) }, t("ui.trash")));
   };
@@ -71,7 +82,7 @@ export function cleanPage(at = ""): Page {
   /** Docker и симуляторы Корзины не знают, поэтому у них своя кнопка, а не общая внизу. */
   const removeDirect = (v: Item[]) => {
     const on = v.filter(isOn);
-    return h("div", { class: "notice" }, h("p", null, h("span", { class: "muted" }, t("clean.direct"))),
+    return h("div", { class: "notice" }, h("p", null, h("span", { class: "muted" }, t(v[0].kind === "model" ? "clean.direct_ollama" : "clean.direct"))),
       h("button", { class: "danger", disabled: !on.length, onclick: async () => {
         const gone = await cleanItems(on, true, (x) => bar.classList.toggle("busy", x));
         if (gone) { direct = direct.filter((i) => !gone.includes(i.path)); void refresh(); }
@@ -81,11 +92,11 @@ export function cleanPage(at = ""): Page {
     const more = opened.has(i.path);
     return entry({
       lead: tick && h("input", { type: "checkbox", "aria-label": i.title, disabled: !isFree(i), checked: isOn(i), onchange: (e: Event) => { chosen.set(i.path, (e.target as HTMLInputElement).checked); draw(); } }),
-      pic: isDirect(i) ? badge(...FACE[i.kind]) : picture(i.path, i.kind !== "big_file" && i.kind !== "download"), name: i.title, open: () => flip(i.path), dim: !!i.busy,
+      pic: isDirect(i) ? badge(...FACE[i.kind]) : picture(i.path, !isFile(i)), name: i.title, open: () => flip(i.path), dim: !!i.busy,
       tag: i.busy ? h("span", { class: "tag told" }, t("busy.close", { name: i.busy })) : i.level === "blocked" ? h("span", { class: "tag held" }, t(i.why[0]?.code.startsWith("shield.") ? "shield.tag" : "level.blocked"))
         : i.level !== "safe" && [tick && h("span", { class: "tag " + i.level }, t("level." + i.level)), i.kind !== "trash" && !isDirect(i) && copyTag(i.path, i.mtime)],
       at: isDirect(i) ? undefined : i.path, note: isDirect(i) && !more && say(i.what), meta: i.mtime > 0 && ago(i.mtime), size: i.size, part: i.size / top,
-      acts: [act("info", t("clean.why"), () => flip(i.path)), (!tick || i.kind === "download") && look(i.path), !tick && act("cloud", t("cloud.send"), () => offload(i.path, i.size)), !isDirect(i) && reveal(i.path)],
+      acts: [act("info", t("clean.why"), () => flip(i.path)), isFile(i) && look(i.path), !tick && act("cloud", t("cloud.send"), () => offload(i.path, i.size)), !isDirect(i) && reveal(i.path)],
       more: more && h("p", { class: "note" }, say(i.what), ". ", i.branch && h("code", null, i.branch), i.branch && " ", i.why.map(say).join(". ") + (i.why.length ? "." : "")),
     });
   };
@@ -93,7 +104,7 @@ export function cleanPage(at = ""): Page {
   const rows = (k: string, v: Item[], tick: boolean) => {
     const top = Math.max(1, ...v.map((i) => i.size)), key = "tail:" + k;
     const heavy = new Set([...v].sort((a, b) => ahead(a, b) || by.size(a, b)).slice(0, HEAD));
-    const fold = v.length > HEAD + 2 && !find.value;
+    const fold = v.length > HEAD + 2 && !find.value && !only;
     const shown = order.sort(fold && !opened.has(key) ? v.filter((i) => heavy.has(i)) : v).sort(ahead);
     const tail = fold ? v.filter((i) => !heavy.has(i)) : [];
     return listing([...shown.map((i) => row(i, top, tick)), tail.length > 0 && entry({
@@ -102,21 +113,20 @@ export function cleanPage(at = ""): Page {
     })], t("junk." + k));
   };
   const draw = () => {
-    const y = body.scrollTop, q = find.value.trim().toLowerCase();
-    const seen = (i: Item) => all || !i.young;
+    const y = body.scrollTop, q = find.value.trim();
     const every = [...items, ...direct];
-    const fits = (i: Item) => seen(i) && (level === "all" || i.level === level) && (!q || i.title.toLowerCase().includes(q) || i.path.toLowerCase().includes(q));
-    const groups = [...ORDER.map((k) => [k, every.filter((i) => i.kind === k && fits(i)), true] as const), ["big_file", big.filter(fits), false] as const]
+    const shown = (i: Item) => fits(i) && (!only || only.has(i.path));
+    const groups = [...ORDER.map((k) => [k, every.filter((i) => i.kind === k && shown(i)), true] as const), ["big_file", big.filter(shown), false] as const]
       .filter((g) => g[1].length).sort((a, b) => +b[1].some((i) => first!.has(i.path)) - +a[1].some((i) => first!.has(i.path)) || sum(b[1]) - sum(a[1]));
     const warn = low && now.st.low && h("div", { class: "notice low" }, badge("disk", "var(--bad)"), h("p", null, h("b", null, t("clean.low", { free: size(now.st.disk.free), size: size(sum(items.filter(isOn))) })), h("span", { class: "muted" }, t("clean.low_hint"))));
     body.replaceChildren(...(warn ? [warn] : []), ...(groups.length ? groups.map(([k, v, tick]) => {
-      const isOpen = !!q || opened.has(k);
+      const isOpen = !!q || !!only || opened.has(k), ticked = tick ? v.filter(isOn).length : 0;
       return h("section", { class: "sheet kindset", "data-kind": k },
         h("div", { class: "kindhead" }, tick ? tickAll(v, t("junk." + k)) : h("span", { class: "nobox" }), 
           h("button", { "aria-expanded": String(isOpen), onclick: () => flip(k) }, badge(...FACE[k]), h("span", { class: "what" }, h("b", null, t("junk." + k)), h("span", { class: "muted" }, t("junk." + k + "_hint"))),
-            h("span", { class: "meta" }, t("find.items", { n: num(v.length) })), h("b", { class: "bytes" }, size(sum(v))), h("i", { class: "chevron" }))),
+            h("span", { class: "meta" }, t("find.items", { n: num(v.length) }), ticked > 0 && h("em", { class: "ticked" }, t("clean.ticked", { n: num(ticked) }))), h("b", { class: "bytes" }, size(sum(v))), h("i", { class: "chevron" }))),
         // Свёрнутый вид не рисуем: в нём бывают сотни строк.
-        isOpen && k === "worktree" && tidyTrees(v), isOpen && isDirect(v[0]) && removeDirect(v), isOpen && rows(k, v, tick));
+        isOpen && k === "worktree" && tidyTrees(v), isOpen && v.some(isDirect) && removeDirect(v.filter(isDirect)), isOpen && rows(k, v, tick));
     }) : [blank("clean", t(q || level !== "all" ? "clean.none" : "clean.empty"))]));
     const fresh = [...every, ...big].filter((i) => i.young);
     if (fresh.length && !all) body.append(h("div", { class: "aside" }, h("span", { class: "muted" }, t("age.hidden", { n: num(fresh.length), size: size(sum(fresh)) })), h("button", { class: "link", onclick: () => { all = true; draw(); } }, t("age.show"))));
@@ -124,7 +134,7 @@ export function cleanPage(at = ""): Page {
     body.scrollTop = y;
     drawBar();
   };
-  const run = (forever: boolean) => cleanItems(items.filter((i) => isOn(i) && !i.young), forever, (on) => bar.classList.toggle("busy", on)).then(() => refresh());
+  const run = (forever: boolean) => cleanItems(marked(), forever, (on) => bar.classList.toggle("busy", on)).then(() => refresh());
   const refresh = () => guard(body, async () => {
     [items, big] = await Promise.all([call<Item[]>("junk"), call<Item[]>("big_files")]);
     first ??= new Set(items.filter(isOn).map((i) => i.path));

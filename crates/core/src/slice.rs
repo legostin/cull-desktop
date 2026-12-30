@@ -15,8 +15,8 @@ pub struct Piece {
     pub loose: bool,
 }
 
-/// Крупнейшее по убыванию и общий размер всего выбранного.
-pub fn pieces(t: &Tree, home: &str, kinds: &[String], max: usize) -> (Vec<Piece>, u64) {
+/// Крупнейшее по убыванию и общий размер всего выбранного. `single`: отдельные файлы вместо папок.
+pub fn pieces(t: &Tree, home: &str, kinds: &[String], max: usize, single: bool) -> (Vec<Piece>, u64) {
     if t.nodes.is_empty() {
         return (vec![], 0);
     }
@@ -57,6 +57,17 @@ pub fn pieces(t: &Tree, home: &str, kinds: &[String], max: usize) -> (Vec<Piece>
         sum[t.nodes[i as usize].parent as usize] += sum[i as usize];
     }
     let total = sum[0];
+    if single {
+        // Содержимое медиатек и пакетов программ в порядок обхода не попало: их файлы по одному не показываем.
+        let mut v: Vec<u32> = order.into_iter().filter(|&i| !t.nodes[i as usize].is_dir() && sum[i as usize] > 0).collect();
+        v.sort_unstable_by_key(|&i| std::cmp::Reverse(t.nodes[i as usize].size));
+        v.truncate(max);
+        let piece = |i: u32| {
+            let n = &t.nodes[i as usize];
+            Piece { path: t.path(i), size: n.size, mtime: n.mtime, dir: false, loose: false }
+        };
+        return (v.into_iter().map(piece).collect(), total);
+    }
     let least = (total / 1000).max(BIG);
     let mut heap = BinaryHeap::from([(total, 0u32, false)]);
     let mut out = Vec::new();

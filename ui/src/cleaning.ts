@@ -10,13 +10,17 @@ export type Item = { path: string; title: string; kind: string; size: number; mt
 export const FACE: Record<string, [Glyph, string]> = {
   artifact: ["build", "var(--c1)"], app_cache: ["cache", "var(--c8)"], dev_cache: ["cache", "var(--c8)"], xcode: ["build", "var(--c1)"],
   worktree: ["repos", "var(--c1)"], logs: ["doc", "var(--c8)"], download: ["down", "var(--c6)"], backup: ["phone", "var(--c3)"],
+  model: ["chip", "var(--c4)"], capture: ["photo", "var(--c2)"], dump: ["data", "var(--c7)"], vm: ["screen", "var(--c6)"],
   docker: ["ship", "var(--c7)"], simulator: ["phone", "var(--c1)"],
   agent_history: ["agents", "var(--c4)"], trash: ["trash", "var(--system)"], big_file: ["clock", "var(--c2)"],
 };
 export const ORDER = Object.keys(FACE).filter((k) => k !== "big_file");
 
-/** Живёт внутри Docker или симуляторов: удаляется сразу, минуя Корзину. */
-export const isDirect = (i: Item) => i.kind === "docker" || i.kind === "simulator";
+/** Живёт внутри Docker, симуляторов или Ollama: удаляется сразу, минуя Корзину. */
+export const isDirect = (i: Item) => !i.path.startsWith("/");
+
+/** Отдельный файл: у него есть содержимое, которое можно посмотреть. */
+export const isFile = (i: Item) => ["big_file", "download", "capture", "dump"].includes(i.kind) || i.what.code === "what.log_file";
 
 /** Что человек отметил или снял сам. */
 export const chosen = new Map<string, boolean>();

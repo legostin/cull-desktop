@@ -38,15 +38,17 @@ impl Outcome {
 }
 
 /// Насколько придирчиво смотреть на находку: кеши создаются заново, а с остальным осторожнее.
-fn how(k: Kind) -> How {
+fn how(i: &Item) -> How {
     let no = How::default();
-    match k {
+    match i.kind {
+        // Журнал в проекте могли сохранить нарочно, поэтому он проверяется как обычный файл.
+        Kind::Logs if i.log_file() => How::ALL,
         Kind::AppCache | Kind::DevCache | Kind::Logs => no,
-        Kind::Xcode | Kind::Worktree | Kind::Backup | Kind::AgentHistory => How { recent: true, ..no },
+        Kind::Model | Kind::Xcode | Kind::Worktree | Kind::Backup | Kind::AgentHistory => How { recent: true, ..no },
         Kind::Artifact => How { recent: true, near: true, repos: true, ..no },
-        Kind::Download | Kind::BigFile => How::ALL,
+        Kind::Download | Kind::BigFile | Kind::Capture | Kind::Dump => How::ALL,
         // Docker и симуляторы удаляют они сами, сюда их пути не попадают.
-        Kind::Trash | Kind::Docker | Kind::Simulator => no,
+        Kind::Trash | Kind::Docker | Kind::Simulator | Kind::Vm => no,
     }
 }
 
@@ -98,6 +100,12 @@ pub fn check_item(i: &Item, home: &str) -> Result<(), Msg> {
             let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
             if git::has_tracked(&parent.to_string_lossy(), name) {
                 return Err("err.tracked".into());
+            }
+        }
+        Kind::Logs | Kind::Dump if i.kind == Kind::Dump || i.log_file() => {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if git::has_tracked(&parent.to_string_lossy(), name) {
+                return Err("err.tracked_file".into());
             }
         }
         Kind::Worktree => {
@@ -226,7 +234,12 @@ fn direct(i: &Item, home: &str, forever: bool) -> Result<Option<(String, u64)>, 
     if !forever {
         return Err("err.no_trash".into());
     }
-    if i.kind == Kind::Docker { crate::docker::remove(&i.path, home)? } else { crate::simulators::remove(&i.path)? }
+    match i.kind {
+        Kind::Docker => crate::docker::remove(&i.path, home)?,
+        Kind::Simulator => crate::simulators::remove(&i.path)?,
+        Kind::Model => crate::ollama::remove(&i.path, home)?,
+        _ => return Err("err.path".into()),
+    }
     Ok(None)
 }
 
@@ -239,13 +252,13 @@ pub fn clean(items: &[Item], guard: &Guard, forever: bool, sure: &HashMap<String
         };
         let done = if out.iter().find(inside).is_some() {
             continue; // уже ушло вместе с родителем
-        } else if i.kind.direct() {
+        } else if i.direct() {
             direct(i, &guard.home, forever).map_err(Refusal::from)
         } else {
             check_item(i, &guard.home)
                 .map_err(Refusal::from)
                 .and_then(|_| if i.kind == Kind::Trash { Ok(()) } else {
-                    guard.check(&i.path, how(i.kind), sure.get(&i.path).filter(|_| !forever).map_or(&[], |v| v))
+                    guard.check(&i.path, how(i), sure.get(&i.path).filter(|_| !forever).map_or(&[], |v| v))
                 })
                 .and_then(|_| match (i.kind, forever) {
                     // То, что в Корзине, можно только стереть, и только по явной команде.

@@ -9,6 +9,7 @@ mod notify;
 mod offload;
 mod programs;
 mod state;
+mod thumb;
 mod tidy;
 mod tray;
 mod update;
@@ -99,6 +100,7 @@ fn main() {
             commands::search_small,
             commands::search_stop,
             commands::look,
+            commands::thumb,
             commands::clean,
             commands::trash_path,
             commands::reveal,
@@ -192,6 +194,7 @@ fn main() {
             }
             #[cfg(debug_assertions)]
             drive(&h);
+            offload::resume(&h, &s);
             std::thread::spawn(move || state::run(h, s));
             Ok(())
         })

@@ -135,7 +135,7 @@ fn slice_names_the_places() {
     let t = full(&h);
     let run = |k: &[&str]| {
         let k: Vec<String> = k.iter().map(|x| x.to_string()).collect();
-        let (v, total) = safer_core::slice::pieces(&t, &h, &k, 40);
+        let (v, total) = safer_core::slice::pieces(&t, &h, &k, 40, false);
         let v: Vec<_> = v.into_iter().map(|p| (p.path[h.len()..].to_string(), p.size / M as u64)).collect();
         (v, total / M as u64)
     };
@@ -143,7 +143,7 @@ fn slice_names_the_places() {
     assert_eq!(run(&["deps"]), (vec![("/dev/web/node_modules".into(), 8)], 8));
     // Сумма совпадает с тем, что показывает полоска.
     for s in safer_core::kind::breakdown(&t, 0) {
-        assert_eq!(safer_core::slice::pieces(&t, &h, &[s.kind.to_string()], 40).1, s.size, "{}", s.kind);
+        assert_eq!(safer_core::slice::pieces(&t, &h, &[s.kind.to_string()], 40, false).1, s.size, "{}", s.kind);
     }
 }
 

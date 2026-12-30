@@ -11,7 +11,7 @@ use safer_core::grow::{self, Growth};
 use safer_core::guard::{Guard, Shield};
 use safer_core::history::History;
 use safer_core::junk::{self, GitCache, Item, Level};
-use safer_core::{docker, simulators};
+use safer_core::{capture, docker, ollama, simulators};
 use safer_core::{now, sys};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -147,6 +147,7 @@ impl App {
             let v = std::thread::scope(|s| {
                 let sim = s.spawn(simulators::find);
                 let mut v = docker::find(&self.home);
+                v.extend(ollama::find(&self.home));
                 v.extend(sim.join().unwrap_or_default());
                 v
             });
@@ -200,6 +201,10 @@ impl App {
         let mut v = ready.unwrap_or_else(|| {
             let mut v = junk::find(&self.engine.tree.read().unwrap(), &self.home, now());
             junk::judge_worktrees(&mut v, &self.git, now());
+            let closed = self.engine.skipped();
+            let dirs: Vec<String> = programs::capture_dirs(&self.home).into_iter().filter(|d| !closed.iter().any(|c| safer_core::guard::inside(d, c))).collect();
+            v.extend(capture::find(&dirs, &self.home, programs::recording_names(), now()));
+            v.sort_by_key(|i| std::cmp::Reverse(i.size));
             programs::name_items(self, &mut v);
             *self.junk.lock().unwrap() = (epoch, v.clone(), now());
             v
@@ -208,7 +213,7 @@ impl App {
         programs::mark_busy(&mut v);
         // Настройку защиты меняют в любой момент, поэтому и её смотрим каждый раз.
         let shield = self.shield();
-        for i in v.iter_mut().filter(|i| i.kind != junk::Kind::Trash) {
+        for i in v.iter_mut().filter(|i| !matches!(i.kind, junk::Kind::Trash | junk::Kind::Vm)) {
             if let Some(m) = shield.place(&i.path, &self.home) {
                 (i.level, i.picked, i.done, i.why) = (Level::Blocked, false, false, vec![m]);
             }

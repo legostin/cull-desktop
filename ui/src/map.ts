@@ -1,7 +1,7 @@
 import { offload } from "./cloud";
 import { show, type Outcome } from "./shell";
 import { attempt, base_name, call, confirm, h, path, short, size, t } from "./lib";
-import { act, by, figure, look, reveal, sorter } from "./kit";
+import { act, by, figure, isMedia, look, peek, picture, reveal, shoot, sorter } from "./kit";
 import { report } from "./cleaning";
 import { copyNote, protect } from "./copies";
 import { kindsBar, outsideHint, outsideName, type Outside, type Share } from "./charts";
@@ -147,6 +147,13 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
       h("ul", { class: "denied" }, list.map((p) => h("li", null, path(p)))));
   }
 
+  /** Снимок или кадр видео крупно, нажатие открывает быстрый просмотр. */
+  const preview = (p: string) => {
+    const img = picture(p, false) as HTMLImageElement;
+    shoot(img, p, 480);
+    return h("button", { class: "frame", title: t("ui.look"), "aria-label": t("ui.look"), onclick: () => peek(p) }, img);
+  };
+
   async function panel(p: string) {
     if (p === "#system" || p === "#hidden") return outsidePanel(p.slice(1) as "system" | "hidden");
     const mine = turn;
@@ -163,6 +170,7 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
     side.replaceChildren(
       h("h2", null, h("bdi", null, p === "/" ? t("map.disk") : base_name(p))),
       figure(bytes),
+      isMedia(p) && !d.children.length ? preview(p) : "",
       p.endsWith(".code_sign_clone") ? h("p", null, t("what.sign_clone")) : "",
       copy || "",
       h("div", { class: "row" },
@@ -207,8 +215,10 @@ export function mapPage(root: HTMLElement, home: string, access: () => boolean) 
     const q = data!.rects[i];
     tip.replaceChildren(h("b", null, size(q.size)), h("bdi", { dir: "ltr" }, q.name ? short(full(i)) : label(q)), q.held ? h("span", null, t("shield.tag")) : "");
     const b = canvas.getBoundingClientRect();
-    tip.style.left = Math.min(e.clientX - b.left + 14, b.width - tip.offsetWidth - 4) + "px";
-    tip.style.top = Math.min(e.clientY - b.top + 16, b.height - tip.offsetHeight - 4) + "px";
+    // У края подсказка переходит на другую сторону курсора: если её просто сдвинуть, она окажется под ним.
+    const beside = (at: number, own: number, room: number, gap: number) => Math.max(4, at + gap + own > room - 4 ? at - gap - own : at + gap);
+    tip.style.left = beside(e.clientX - b.left, tip.offsetWidth, b.width, 14) + "px";
+    tip.style.top = beside(e.clientY - b.top, tip.offsetHeight, b.height, 16) + "px";
   });
   canvas.addEventListener("mouseleave", () => { hover = -1; tip.hidden = true; paint(); });
   canvas.addEventListener("click", (e) => { const i = at(e); if (i >= 0 && (data!.rects[i].name || data!.rects[i].tag)) select(full(i)); });

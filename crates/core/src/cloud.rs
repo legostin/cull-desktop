@@ -229,6 +229,12 @@ pub(crate) struct Walk {
     pub links: Vec<PathBuf>,
 }
 
+impl Walk {
+    fn mark(&self) -> String {
+        crate::hash::mark([self])
+    }
+}
+
 pub(crate) fn walk(src: &Path) -> Result<Walk, Msg> {
     let mut w = Walk { dirs: vec![], files: vec![], links: vec![] };
     let mut stack = vec![PathBuf::new()];
@@ -282,6 +288,10 @@ impl Claim {
         taken.push(p.clone());
         Claim(p)
     }
+    fn exact(p: &Path) -> Claim {
+        TAKEN.lock().unwrap().push(p.to_path_buf());
+        Claim(p.to_path_buf())
+    }
 }
 impl Drop for Claim {
     fn drop(&mut self) {
@@ -289,10 +299,54 @@ impl Drop for Claim {
     }
 }
 
+/// Копия в папке облака. По записи о ней отправка продолжается после перезапуска программы.
+#[derive(Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct Copy {
+    pub to: String,
+    ino: u64,
+    /// Отпечаток оригинала. Пустой, пока скопировано не всё.
+    mark: String,
+}
+impl Copy {
+    fn new(to: &Path, mark: String) -> Result<Copy, Msg> {
+        Ok(Copy { to: to.to_string_lossy().into_owned(), ino: std::fs::symlink_metadata(to).map_err(Msg::os)?.ino(), mark })
+    }
+    /// Это та самая копия, а не чужой файл под тем же именем.
+    fn ours(&self, base: &Path) -> bool {
+        Path::new(&self.to).parent() == Some(base) && std::fs::symlink_metadata(&self.to).is_ok_and(|m| m.ino() == self.ino)
+    }
+    /// Убирает копию, если под этим именем всё ещё она.
+    pub fn erase(&self) {
+        if Path::new(&self.to).parent().is_some_and(|b| self.ours(b)) {
+            let _ = clean::erase(&self.to);
+        }
+    }
+    /// Копия полная, а оригинал с тех пор не менялся.
+    fn fits(&self, seen: &Walk) -> bool {
+        let shape = |w: &Walk| w.files.iter().map(|f| (f.rel.clone(), f.len)).collect::<Vec<_>>();
+        self.mark == seen.mark() && walk(Path::new(&self.to)).is_ok_and(|w| w.dirs == seen.dirs && shape(&w) == shape(seen))
+    }
+}
+
 /// `ask` и `pause` подменяются в тестах.
 pub fn send(
     src: &str,
     root: &str,
+    ask: impl Fn(&Path) -> Sent,
+    pause: impl Fn(),
+    cancelled: impl Fn() -> bool,
+    step: impl FnMut(&Progress),
+) -> Result<Moved, Msg> {
+    send_on(src, root, None, |_| {}, ask, pause, cancelled, step)
+}
+
+/// То же, но с копией, оставшейся от прошлого запуска. `made` узнаёт о новой копии сразу, как она появилась.
+#[allow(clippy::too_many_arguments)]
+pub fn send_on(
+    src: &str,
+    root: &str,
+    old: Option<Copy>,
+    mut made: impl FnMut(&Copy),
     ask: impl Fn(&Path) -> Sent,
     pause: impl Fn(),
     cancelled: impl Fn() -> bool,
@@ -308,16 +362,28 @@ pub fn send(
     }
     let base = Path::new(root).join(FOLDER);
     std::fs::create_dir_all(&base).map_err(Msg::os)?;
-    let claim = Claim::new(&base, &name);
+    let old = old.filter(|c| c.ours(&base));
+    let ready = old.as_ref().is_some_and(|c| c.fits(&seen));
+    if let Some(c) = old.as_ref().filter(|_| !ready) {
+        // Копия не закончена или устарела. Создали её мы, оригинал на месте.
+        clean::erase(&c.to)?;
+    }
+    let claim = match &old {
+        Some(c) if ready => Claim::exact(Path::new(&c.to)),
+        _ => Claim::new(&base, &name),
+    };
     let to = claim.0.clone();
     let at = |rel: &Path| if rel.as_os_str().is_empty() { to.clone() } else { to.join(rel) };
     let mut p = Progress { stage: "copy", total, files: files.len(), ..Default::default() };
     step(&p);
     let result = (|| {
-        for d in dirs {
+        for (i, d) in dirs.iter().enumerate().filter(|_| !ready) {
             std::fs::create_dir_all(at(d)).map_err(Msg::os)?;
+            if i == 0 {
+                made(&Copy::new(&to, String::new())?);
+            }
         }
-        for f in files {
+        for f in files.iter().filter(|_| !ready) {
             if cancelled() {
                 return Err(Msg::new("cloud.cancelled"));
             }
@@ -327,6 +393,9 @@ pub fn send(
             if n != f.len {
                 return Err(Msg::new("cloud.changed"));
             }
+        }
+        if !ready {
+            made(&Copy::new(&to, seen.mark())?);
         }
         p.stage = "send";
         // Одного ответа мало: сразу после записи признак бывает ещё от прошлого состояния.

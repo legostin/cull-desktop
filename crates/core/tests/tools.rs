@@ -1,5 +1,5 @@
 //! Docker, симуляторы, давность и поиск: на вымышленных ответах программ и своих папках.
-use safer_core::{age::Age, clean, docker, guard::{Guard, Shield}, junk::*, now, run, scan, search, simulators};
+use safer_core::{age::Age, capture, clean, docker, ollama, guard::{Guard, Shield}, junk::*, now, run, scan, search, simulators};
 use serde_json::json;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -145,4 +145,192 @@ fn search_finds_names_in_any_form() {
     let f = search::small(mount, &format!("{} one", tag.to_uppercase()), 10, |_| false, |_| {}, || false).unwrap();
     eprintln!("мелкие: {:?}", at.elapsed());
     assert_eq!(f.hits.iter().map(|h| h.path.clone()).collect::<Vec<_>>(), [format!("{r}/{tag}-One.txt")]);
+}
+
+#[test]
+fn log_names() {
+    for n in ["server.log", "Debug.LOG", "app.log.1", "app.log.2026-12-01", "npm.log.gz", "2026-run.log"] {
+        assert!(is_log(n), "{n}");
+    }
+    // Данные LevelDB, Kafka и H2 называются похоже.
+    for n in ["000123.log", "00000000000000000000.log", "server.log.db", "log", "blog", "catalog.json", "000123.log.1"] {
+        assert!(!is_log(n), "{n}");
+    }
+}
+
+#[test]
+fn logs_outside_library_are_found_and_checked() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path().canonicalize().unwrap().to_string_lossy().into_owned();
+    let put = |p: &str| {
+        let p = format!("{h}/{p}");
+        std::fs::create_dir_all(std::path::Path::new(&p).parent().unwrap()).unwrap();
+        std::fs::write(&p, vec![7u8; 6 << 20]).unwrap();
+        p
+    };
+    for p in ["Library/Logs/App/a.log", "Library/Caches/x/b.log", "web/node_modules/x/c.log", "db/000007.log", "web/x.app/d.log"] {
+        put(p);
+    }
+    let mine = put("web/server.log");
+    let kept = put("web/keep.log");
+    std::fs::write(format!("{h}/web/package.json"), "{}").unwrap();
+    let git = |a: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(format!("{h}/web")).args(a).output().unwrap().status.success());
+    git(&["init", "-q"]);
+    std::fs::write(format!("{h}/web/.git/e.log"), vec![7u8; 6 << 20]).unwrap();
+    git(&["add", "-f", "keep.log"]);
+    let t = scan::scan(&h, &Default::default(), 2, &Default::default());
+    let v = find(&t, &h, now());
+    let logs: Vec<Item> = v.into_iter().filter(Item::log_file).collect();
+    let mut names: Vec<_> = logs.iter().map(|i| i.path.clone()).collect();
+    names.sort();
+    assert_eq!(names, [kept.clone(), mine.clone()]);
+    assert!(logs.iter().all(|i| !i.picked && i.level == Level::Review));
+    assert!(big_files(&t, &h, now() + 200 * 86_400, 1, 90).iter().all(|i| !is_log(&i.title)));
+    let guard = Guard::new(&h, Shield::default());
+    let run = |sure: &HashMap<String, Vec<String>>| clean::clean(&logs, &guard, true, sure, |_, _| {});
+    // Пока файл открыт, удалить его нельзя.
+    let mut tail = std::process::Command::new("/usr/bin/tail").args(["-f", &mine]).stdout(std::process::Stdio::null()).spawn().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let code = |o: &[clean::Outcome], p: &str| o.iter().find(|o| o.path == p).unwrap().error.as_ref().map(|e| e.code.to_string());
+    let out = run(&HashMap::new());
+    assert_eq!((code(&out, &mine).as_deref(), code(&out, &kept).as_deref()), (Some("err.open"), Some("err.tracked_file")));
+    tail.kill().unwrap();
+    tail.wait().unwrap();
+    assert!(std::path::Path::new(&mine).exists() && std::path::Path::new(&kept).exists());
+    // Отдельные файлы вместо папок.
+    let (files, _) = safer_core::slice::pieces(&t, &h, &["log".to_string()], 50, true);
+    assert!(files.iter().all(|p| !p.dir) && files.iter().any(|p| p.path == mine));
+}
+
+/// Своя папка с моделями: две делят один файл.
+fn ollama_home(h: &str) -> (String, String, String) {
+    let root = format!("{h}/.ollama/models");
+    let dir = format!("{root}/manifests/registry.ollama.ai/library/demo");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(format!("{root}/blobs")).unwrap();
+    let hex = |c: &str| c.repeat(64);
+    let put = |c: &str| {
+        let p = format!("{root}/blobs/sha256-{}", hex(c));
+        std::fs::write(&p, vec![1u8; 6 << 20]).unwrap();
+        p
+    };
+    let (a, b, both) = (put("a"), put("b"), put("c"));
+    for (tag, own) in [("one", "a"), ("two", "b")] {
+        let v = json!({"config": {"digest": format!("sha256:{}", hex("c"))}, "layers": [{"digest": format!("sha256:{}", hex(own))}]});
+        std::fs::write(format!("{dir}/{tag}"), v.to_string()).unwrap();
+    }
+    (a, b, both)
+}
+
+#[test]
+fn ollama_keeps_shared_files() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path().canonicalize().unwrap().to_string_lossy().into_owned();
+    let (a, b, both) = ollama_home(&h);
+    let there = |p: &str| std::path::Path::new(p).exists();
+    let v = ollama::find(&h);
+    let mut names: Vec<_> = v.iter().map(|i| i.title.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["demo:one", "demo:two"]);
+    let one = v.iter().find(|i| i.title == "demo:one").unwrap().clone();
+    assert!(one.direct() && one.size < 7 << 20, "общий файл в размер не входит");
+    assert_eq!(ollama::remove("ollama:../../blobs", &h).unwrap_err().code, "err.gone");
+    // Пока хоть один список не читается, лишних файлов не ищем.
+    let bad = format!("{h}/.ollama/models/manifests/registry.ollama.ai/library/demo/bad");
+    std::fs::write(&bad, "{}").unwrap();
+    assert!(ollama::remove(&one.path, &h).is_err() && there(&a));
+    std::fs::remove_file(&bad).unwrap();
+    let guard = Guard::new(&h, Shield::default());
+    assert!(clean::clean(&[one.clone()], &guard, false, &HashMap::new(), |_, _| {})[0].error.is_some() && there(&a));
+    assert!(clean::clean(&[one], &guard, true, &HashMap::new(), |_, _| {})[0].error.is_none());
+    assert!(!there(&a) && there(&b) && there(&both));
+    ollama::remove(&ollama::find(&h)[0].path, &h).unwrap();
+    assert!(!there(&b) && !there(&both));
+}
+
+#[test]
+fn models_machines_dumps_and_captures() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path().canonicalize().unwrap().to_string_lossy().into_owned();
+    for p in [
+        ".cache/huggingface/hub/models--acme--big--one/blobs/x", ".cache/huggingface/hub/datasets--acme--set/x", ".cache/huggingface/xet/x", ".cache/tool/x",
+        ".lmstudio/models/acme/small/m.gguf", "Parallels/Win.pvm/disk", "VirtualBox VMs/Linux/disk", "Library/Group Containers/HUAQ24HBR6.dev.orbstack/data/data.img",
+        "work/site.sql.gz", "work/dump.rdb", "Library/Application Support/x/seed.sql",
+    ] {
+        let p = format!("{h}/{p}");
+        std::fs::create_dir_all(std::path::Path::new(&p).parent().unwrap()).unwrap();
+        std::fs::write(p, vec![3u8; 6 << 20]).unwrap();
+    }
+    let v = find(&scan::scan(&h, &Default::default(), 2, &Default::default()), &h, now());
+    let of = |k: Kind| { let mut n: Vec<_> = v.iter().filter(|i| i.kind == k).map(|i| i.title.clone()).collect(); n.sort(); n };
+    assert_eq!(of(Kind::Model), ["acme/big--one", "acme/set", "acme/small"]);
+    assert_eq!(of(Kind::DevCache), ["tool", "xet"]);
+    assert_eq!(of(Kind::Vm), ["Linux, VirtualBox", "OrbStack", "Win, Parallels"]);
+    assert_eq!(of(Kind::Dump), ["site.sql.gz"]);
+    assert!(v.iter().filter(|i| matches!(i.kind, Kind::Model | Kind::Vm | Kind::Dump)).all(|i| !i.picked && i.level != Level::Safe));
+    let guard = Guard::new(&h, Shield::default());
+    let vm: Vec<Item> = v.iter().filter(|i| i.kind == Kind::Vm).cloned().collect();
+    assert!(clean::clean(&vm, &guard, true, &HashMap::new(), |_, _| {}).iter().all(|o| o.error.is_some()), "машины не удаляем никогда");
+    assert!(std::path::Path::new(&format!("{h}/Parallels/Win.pvm/disk")).exists());
+
+    let desk = format!("{h}/Desktop");
+    std::fs::create_dir_all(&desk).unwrap();
+    for (n, old, mark) in [("any name.png", true, true), ("photo.png", true, false), ("fresh.png", false, true), ("Запись экрана 1.mov", true, false), ("Запись экрана.txt", true, false)] {
+        let p = format!("{desk}/{n}");
+        std::fs::write(&p, vec![1u8; 5000]).unwrap();
+        if mark {
+            assert!(std::process::Command::new("/usr/bin/xattr").args(["-w", "com.apple.metadata:kMDItemIsScreenCapture", "1", &p]).status().unwrap().success());
+        }
+        if old {
+            assert!(std::process::Command::new("/usr/bin/touch").args(["-t", "202601010000", &p]).status().unwrap().success());
+        }
+    }
+    let mut c: Vec<_> = capture::find(&[desk.clone(), desk], &h, &["Запись экрана".to_string()], now()).into_iter().map(|i| i.title).collect();
+    c.sort();
+    assert_eq!(c, ["any name.png", "Запись экрана 1.mov"]);
+}
+
+#[test]
+fn upload_goes_on_after_restart() {
+    use safer_core::cloud::{self, Sent};
+    use std::cell::RefCell;
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path().canonicalize().unwrap().to_string_lossy().into_owned();
+    let (src, root) = (format!("{h}/photos"), format!("{h}/cloud"));
+    std::fs::create_dir_all(format!("{src}/in")).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(format!("{src}/a.bin"), vec![1u8; 100_000]).unwrap();
+    std::fs::write(format!("{src}/in/b.bin"), vec![2u8; 100_000]).unwrap();
+    // Программу убили посреди отправки: паника вместо отмены, поэтому копия остаётся.
+    let killed = || {
+        let notes = RefCell::new(vec![]);
+        let run = std::panic::AssertUnwindSafe(|| cloud::send_on(&src, &root, None, |c| notes.borrow_mut().push(c.clone()), |_| Sent::Waiting(0.5), || panic!("выход"), || false, |_| {}));
+        assert!(std::panic::catch_unwind(run).is_err());
+        notes.into_inner()
+    };
+    let go = |old: &cloud::Copy, made: &mut usize| cloud::send_on(&src, &root, Some(old.clone()), |_| *made += 1, |_| Sent::Done, || {}, || false, |_| {}).unwrap();
+    let names = || { let mut v: Vec<_> = std::fs::read_dir(std::path::Path::new(&root).join(cloud::FOLDER)).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect(); v.sort(); v };
+    let v = killed();
+    assert_eq!(v.len(), 2);
+    let mut made = 0;
+    assert_eq!(go(&v[1], &mut made).to, v[1].to);
+    assert_eq!((made, names().len()), (0, 1), "готовую копию второй раз не делаем");
+    std::fs::remove_dir_all(&v[1].to).unwrap();
+    // Копия не закончена или оригинал изменился: заново, старая копия убрана.
+    let v = killed();
+    std::fs::remove_file(format!("{}/in/b.bin", v[0].to)).unwrap();
+    assert_eq!(go(&v[0], &mut made).to, v[0].to);
+    assert_eq!((made, names().len()), (2, 1));
+    std::fs::remove_dir_all(&v[0].to).unwrap();
+    let v = killed();
+    std::fs::write(format!("{src}/a.bin"), vec![3u8; 90_000]).unwrap();
+    let m = go(&v[1], &mut made);
+    assert_eq!((made, std::fs::read(format!("{}/a.bin", m.to)).unwrap().len(), names().len()), (4, 90_000, 1));
+    // На месте копии чужая папка: её не трогаем.
+    std::fs::rename(&m.to, format!("{h}/was")).unwrap();
+    std::fs::create_dir(&m.to).unwrap();
+    std::fs::write(format!("{}/mine.txt", m.to), "x").unwrap();
+    let again = go(&v[1], &mut made);
+    v[1].erase();
+    assert!(again.to != m.to && std::path::Path::new(&format!("{}/mine.txt", m.to)).exists());
 }

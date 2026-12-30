@@ -41,6 +41,12 @@ impl Look {
     pub fn size(&self) -> u64 {
         self.0.values().map(|e| e.len).sum()
     }
+    /// Отпечаток: по нему после перезапуска видно, что папка та же и готовый архив ещё годится.
+    pub fn mark(&self) -> String {
+        let mut v: Vec<_> = self.0.iter().collect();
+        v.sort_by_key(|x| x.0);
+        hash::mark(v)
+    }
     /// Файлы «._имя» tar принимает за свои служебные, тогда дополнительные признаки macOS в архив не кладём.
     fn plain(&self) -> bool {
         self.0.keys().any(|p| p.file_name().is_some_and(|n| n.as_bytes().starts_with(b"._")))

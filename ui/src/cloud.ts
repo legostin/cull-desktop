@@ -4,7 +4,7 @@ import { glyph } from "./kit";
 import { attempt, base_name, call, confirm, h, num, path, say, short, size, span, t, toast, type Msg } from "./lib";
 
 type Place = { id: string; name: string; account: string | null; free: number | null; trouble: string | null };
-type Progress = { stage: "queue" | "copy" | "pack" | "check" | "send" | "fetch" | "unpack"; sent: number; total: number; files: number; files_done: number; note: string | null; offline: boolean };
+type Progress = { stage: "wake" | "queue" | "copy" | "pack" | "check" | "send" | "fetch" | "unpack"; sent: number; total: number; files: number; files_done: number; note: string | null; offline: boolean };
 type Plan = { pack: boolean; folder: boolean; files: number; links: number; notes: string[] };
 
 /** Спрашивает, куда выгрузить, и показывает ход отправки поверх любого раздела. */
@@ -61,14 +61,14 @@ type Pace = { stage: string; from: [number, number][]; moved: number };
 const jobs = new Map<number, Job>(), pace = new Map<number, Pace>();
 const cards = new Map<number, ReturnType<typeof card>>();
 let open = true;
-const box = h("section", { class: "sending" });
+export const jobsBox = h("section", { class: "sending" });
 /** Строка в боковой панели: по ней видно, что работа идёт, и ею же открывается список. */
 export const jobsButton = h("button", { class: "bin jobs", hidden: true, onclick: () => { open = !open; draw(); } });
 
 /** Шаги, которые проходит работа. Копия и очередь относятся к первому. */
 const steps = (j: Job) => (j.back ? ["fetch", "check", "unpack"] : pack.has(j.id) ? ["pack", "check", "send"] : ["send"]);
 const pack = new Set<number>();
-const STEP: Record<Progress["stage"], string> = { queue: "cloud.queue", copy: "cloud.copying", pack: "cloud.do_pack", check: "cloud.do_check", send: "cloud.do_send", fetch: "cloud.do_fetch", unpack: "cloud.unpacking" };
+const STEP: Record<Progress["stage"], string> = { wake: "cloud.wake", queue: "cloud.queue", copy: "cloud.copying", pack: "cloud.do_pack", check: "cloud.do_check", send: "cloud.do_send", fetch: "cloud.do_fetch", unpack: "cloud.unpacking" };
 /** Столько секунд без движения терпим молча. */
 const QUIET = 10;
 
@@ -82,7 +82,7 @@ function card(j: Job) {
 const drop = (id: number) => { cards.get(id)?.el.remove(); [jobs, pace, cards].forEach((m) => m.delete(id)); pack.delete(id); draw(); };
 
 function take(j: Job) {
-  if (j.stage === "queue" || j.stage === "pack") pack.add(j.id);
+  if (["queue", "pack", "check"].includes(j.stage)) pack.add(j.id);
   const at = Date.now() / 1000, old = pace.get(j.id);
   if (!old || old.stage !== j.stage) pace.set(j.id, { stage: j.stage, from: [[at, j.sent]], moved: at });
   else if (j.sent !== jobs.get(j.id)!.sent) {
@@ -99,6 +99,7 @@ function details(j: Job): [string, boolean] {
   const p = pace.get(j.id)!, at = Date.now() / 1000, still = at - p.moved;
   const why = [j.note, j.offline && t("google.waiting_net")].filter(Boolean).join(". ");
   if (why) return [why, true];
+  if (j.stage === "wake") return ["", false];
   if (j.stage === "queue") return [t("cloud.queue_note"), false];
   if (j.stage === "send" && !j.sent) return [t("cloud.silent", { size: size(j.total), time: span(still) }), false];
   const done = !j.total ? "" : t("cloud.of", { done: size(j.sent), total: size(j.total) }) + (j.files > 1 ? ` · ${num(j.files_done)} / ${num(j.files)}` : "");
@@ -115,11 +116,11 @@ function draw() {
   const sent = on.length === 1 && on[0].total && on[0].sent ? num((on[0].sent / on[0].total) * 100) + "%" : on.length ? num(on.length) : "";
   jobsButton.setAttribute("aria-expanded", String(open));
   jobsButton.replaceChildren(glyph("cloud"), h("span", null, t(on.length ? "cloud.jobs" : "cloud.jobs_done")), h("b", { class: "n" }, sent));
-  box.hidden = !open || !all.length;
-  if (box.hidden) return;
+  jobsBox.hidden = !open || !all.length;
+  if (jobsBox.hidden) return;
   for (const j of all) {
     let c = cards.get(j.id);
-    if (!c) { cards.set(j.id, (c = card(j))); box.append(c.el); }
+    if (!c) { cards.set(j.id, (c = card(j))); jobsBox.append(c.el); }
     c.stop.hidden = c.bar.hidden = c.note.hidden = !!j.end;
     c.close.hidden = !j.end;
     if (j.end) {
@@ -142,8 +143,7 @@ function draw() {
 
 /** Показывает выгрузки, которые шли до открытия окна, и следит за всеми дальше. */
 export async function watchJobs() {
-  box.setAttribute("aria-label", t("cloud.jobs"));
-  document.body.append(box);
+  jobsBox.setAttribute("aria-label", t("cloud.jobs"));
   await listen<Job>("offload", ({ payload }) => { take(payload); draw(); });
   for (const j of await call<Job[]>("cloud_jobs")) if (!jobs.has(j.id)) take(j);
   draw();

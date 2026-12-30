@@ -1,6 +1,6 @@
 //! Что умеет окно. Тяжёлое уходит в отдельные потоки, чтобы интерфейс не ждал.
 use crate::state::{self, FolderRule, Quiet, Shared};
-use crate::{access, google, helper, i18n, look, notify, offload, programs, tidy, tray, update};
+use crate::{access, google, helper, i18n, look, notify, thumb, offload, programs, tidy, tray, update};
 use safer_core::age::Age;
 use safer_core::auto::Auto;
 use safer_core::clean::{self, Outcome};
@@ -164,11 +164,11 @@ pub struct Slice {
 
 /// Что стоит за одним цветом полоски на обзоре.
 #[tauri::command]
-pub async fn slice(s: State<'_, Shared>, kinds: Vec<String>) -> Result<Slice, Msg> {
+pub async fn slice(s: State<'_, Shared>, kinds: Vec<String>, files: Option<bool>) -> Result<Slice, Msg> {
     let s = s.inner().clone();
     heavy(move || {
         let t = s.engine.tree.read().unwrap();
-        let (pieces, total) = safer_core::slice::pieces(&t, &s.home, &kinds, 40);
+        let (pieces, total) = safer_core::slice::pieces(&t, &s.home, &kinds, if files == Some(true) { 120 } else { 40 }, files == Some(true));
         Slice { total, pieces }
     })
     .await
@@ -217,6 +217,9 @@ pub async fn big_files(s: State<'_, Shared>) -> Result<Vec<Item>, Msg> {
     let s = s.inner().clone();
     heavy(move || {
         let mut v = junk::big_files(&s.engine.tree.read().unwrap(), &s.home, now(), 500_000_000, 90);
+        // Модель, образ машины или запись экрана уже показаны под своим именем.
+        let known: std::collections::HashSet<String> = s.junk.lock().unwrap().1.iter().map(|i| i.path.clone()).collect();
+        v.retain(|i| !std::path::Path::new(&i.path).ancestors().any(|p| known.contains(p.to_string_lossy().as_ref())));
         s.age().apply(&mut v, now());
         v
     })
@@ -298,7 +301,7 @@ pub async fn clean(app: AppHandle, s: State<'_, Shared>, paths: Vec<String>, for
             s.junk.lock().unwrap().1.iter().filter(|i| want.contains(i.path.as_str())).cloned().collect();
         // Среди этих находок только те, что окно уже показало: заново программы не спрашиваем.
         let direct: Vec<Item> = s.direct.lock().unwrap().1.iter().filter(|i| want.contains(i.path.as_str())).cloned().collect();
-        let names: HashMap<String, String> = direct.iter().map(|i| (i.path.clone(), format!("{}: {}", if i.kind == junk::Kind::Docker { "Docker" } else { "Simulator" }, i.title))).collect();
+        let names: HashMap<String, String> = direct.iter().map(|i| (i.path.clone(), format!("{}: {}", match i.kind { junk::Kind::Docker => "Docker", junk::Kind::Model => "Ollama", _ => "Simulator" }, i.title))).collect();
         items.extend(direct);
         programs::mark_busy(&mut items);
         // Сначала внешние папки: вложенные уйдут вместе с ними.
@@ -833,6 +836,12 @@ pub fn theme(app: &AppHandle, name: &str) {
 #[tauri::command(async)]
 pub fn icon(key: String) -> Option<String> {
     programs::icon(&key)
+}
+
+/// Миниатюра фото, видео или обложка. Пусто, если показать нечего.
+#[tauri::command]
+pub async fn thumb(path: String, side: u32) -> Result<Option<String>, Msg> {
+    heavy(move || thumb::make(&path, side.clamp(32, 512))).await
 }
 
 #[tauri::command]

@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { glyph, peek, sorter, by, type Glyph } from "./kit";
-import { jobsButton, watchJobs } from "./cloud";
+import { jobsBox, jobsButton, watchJobs } from "./cloud";
 import { attempt, call, confirm, h, loadLang, num, say, setHome, size, t, toast } from "./lib";
 import { accessPage, guideWindow } from "./access";
 import { homePage, changesPage } from "./home";
@@ -99,7 +99,7 @@ async function start() {
   await loadLang((await call<Settings>("settings")).lang_now);
   if (location.hash.startsWith("#helper")) return guideWindow(app, appIcon);
   await update();
-  app.replaceChildren(h("div", { class: "rail" }, h("div", { class: "lights", "data-tauri-drag-region": true }), nav, h("div", { class: "bins" }, jobsButton, bin), foot), main);
+  app.replaceChildren(h("div", { class: "rail" }, h("div", { class: "lights", "data-tauri-drag-region": true }), nav, h("div", { class: "bins" }, jobsButton, bin), foot), main, jobsBox);
   await watchJobs();
   show(location.hash.slice(1));
   let last = 0, timer = 0;
@@ -114,7 +114,7 @@ async function start() {
   };
   // Строка под курсором: над ней пробел открывает быстрый просмотр, как в Finder.
   let over: string | undefined;
-  document.addEventListener("mousemove", (e) => (over = (e.target as Element).closest?.<HTMLElement>(".entry[data-path]")?.dataset.path));
+  document.addEventListener("mousemove", (e) => (over = (e.target as Element).closest?.<HTMLElement>("[data-path]")?.dataset.path));
   document.addEventListener("keydown", (e) => {
     const on = document.activeElement;
     if (e.key === " " && over && !document.querySelector("dialog[open]") && !on?.matches("input, select, textarea, button, summary, canvas")) {

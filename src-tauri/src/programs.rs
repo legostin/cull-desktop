@@ -51,7 +51,13 @@ pub fn mark_busy(items: &mut [Item]) {
         }
     }
     let live = running();
-    for i in items.iter_mut().filter(|i| matches!(i.kind, Kind::AppCache | Kind::Logs)) {
+    if items.iter().any(Item::log_file) {
+        let open = safer_core::sys::open_files();
+        for i in items.iter_mut().filter(|i| i.log_file()) {
+            i.busy = open.iter().find(|u| !u.cwd && u.path == i.path).map(|u| u.name.clone());
+        }
+    }
+    for i in items.iter_mut().filter(|i| matches!(i.kind, Kind::AppCache | Kind::Logs) && !i.log_file()) {
         let name = i.path.rsplit('/').next().unwrap_or("");
         let by_id = live.get(name);
         i.busy = by_id.or_else(|| live.values().find(|n| n.eq_ignore_ascii_case(name))).cloned();
@@ -73,7 +79,7 @@ pub fn name_items(s: &App, items: &mut [Item]) {
         *names = (paths.len(), Some(read));
     }
     let Some(map) = &names.1 else { return };
-    for i in items.iter_mut().filter(|i| matches!(i.kind, Kind::AppCache | Kind::Logs)) {
+    for i in items.iter_mut().filter(|i| matches!(i.kind, Kind::AppCache | Kind::Logs) && !i.log_file()) {
         // У обновлений и помощников к идентификатору дописан хвост: com.acme.app.ShipIt.
         let found = map.get(&i.title).or_else(|| map.get(i.title.trim_end_matches(".ShipIt")));
         if let Some(n) = found {
@@ -179,4 +185,29 @@ pub fn uninstall(s: &App, path: &str, also: &[String]) -> Result<Vec<Outcome>, M
     s.engine.removed(&gone);
     crate::tidy::log(s, "app", &out);
     Ok(out)
+}
+
+/// Куда macOS сохраняет снимки экрана: рабочий стол и папка, выбранная в её настройках.
+pub fn capture_dirs(home: &str) -> Vec<String> {
+    let own = plist::Value::from_file(format!("{home}/Library/Preferences/com.apple.screencapture.plist"))
+        .ok()
+        .and_then(|v| v.as_dictionary()?.get("location")?.as_string().map(String::from))
+        .map(|p| p.strip_prefix('~').map_or(p.clone(), |r| format!("{home}{r}")).trim_end_matches('/').to_string());
+    let mut v = vec![format!("{home}/Desktop")];
+    v.extend(own.filter(|p| !v.contains(p)));
+    v
+}
+
+/// Как macOS называет записи экрана на всех своих языках.
+pub fn recording_names() -> &'static [String] {
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        let table = plist::Value::from_file("/System/Library/CoreServices/screencaptureui.app/Contents/Resources/Localizable.loctable").ok();
+        let mut v: Vec<String> = table.as_ref().and_then(|t| t.as_dictionary()).into_iter().flat_map(|d| d.values())
+            .filter_map(|l| l.as_dictionary()?.get("Screen Recording")?.as_string().map(String::from)).collect();
+        v.push("Screen Recording".into());
+        v.sort();
+        v.dedup();
+        v
+    })
 }
