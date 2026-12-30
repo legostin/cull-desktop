@@ -1,104 +1,64 @@
-# Cull Desktop
+<p align="center"><img src="src-tauri/icons/128x128@2x.png" width="112" alt=""></p>
 
-Место на диске Mac под контролем. Приложение для macOS: показывает, чем занят диск, следит за ростом папок и убирает мусор. Rust и Tauri 2.
+<h1 align="center">Cull Desktop</h1>
 
-Mac disk space under control: disk map, safe cleanup, growth alerts. macOS 13 or later, Apple silicon, 13 languages.
+<p align="center"><b>See what fills your Mac, and what can safely go.</b><br>
+A small, fast macOS app that maps your disk, explains every item it offers to remove,<br>and warns you when a folder suddenly grows.</p>
 
-[Скачать / Download](https://github.com/legostin/cull-desktop/releases/latest) · [Сайт](https://legostin.github.io/cull-desktop/ru/) · [Website](https://legostin.github.io/cull-desktop/)
+<p align="center"><a href="https://github.com/legostin/cull-desktop/releases/latest"><b>Download for macOS</b></a> · <a href="https://legostin.github.io/cull-desktop/">Website</a> · <a href="README.ru.md">Русский</a></p>
 
-Записи сделаны в программе на вымышленных данных: папки, проекты и размеры придуманы.
+<p align="center"><sub>macOS 13 or later, Apple silicon. 13 languages. Signed and notarized by Apple.</sub></p>
 
-**Карта диска.** Оранжевое можно удалить, бледное стоит проверить, защищённое заштриховано.
+![Disk map: opening folders to see what is inside](docs/map-en.gif)
 
-![Карта диска: открываем папки и смотрим, что внутри](docs/map.gif)
+## The whole disk on one map
 
-**Очистка.** У каждой находки написано, почему её можно удалить. Перед удалением виден полный список.
+The bigger the block, the more space it takes. Orange can go, peach needs a look, and protected folders are hatched and carry a lock. Click a block for details, double-click to go inside.
 
-![Очистка: раскрываем группу, читаем пояснение, отправляем в Корзину](docs/clean.gif)
+## Clean up without guessing
 
-**Рост папок.** Что выросло за день или неделю и из-за чего.
+Every finding says what it is and what happens without it. Things your Mac can recreate are ticked for you. Anything that might be the only copy waits for your decision, and you see the full list before it goes to the Trash.
 
-![Что изменилось: график занятого места и папки, которые выросли](docs/growth.gif)
+![Cleanup: opening a group, reading the explanation, moving items to the Trash](docs/clean-en.gif)
 
-**Git worktrees.** Законченные убираются одной кнопкой, остальные остаются.
+It finds app and package manager caches, build results, logs, old installers, Xcode archives, device backups, AI models and large files you have not touched for 90 days.
 
-![Уборка законченных worktrees](docs/trees.gif)
+## Know what grew, and why
 
-## Команды
+A folder went from 2 GB to 60 GB in a day? Cull Desktop sends a notification that names the folder and what inside it grew. Compare a day, a week or a month, and see when the disk fills up at this rate.
 
-```bash
-pnpm install
-```
+![What changed: a chart of used space and the folders that grew](docs/growth-en.gif)
 
-```bash
-pnpm dev
-```
+## Made for people who build things
 
-```bash
-CI=true pnpm build
-```
+It understands repositories, worktrees and coding agents. Git worktrees that are committed, merged and idle go with one button, and their branches stay. The ones with work in them are left alone.
 
-```bash
-pnpm test
-```
+![Removing finished worktrees](docs/trees-en.gif)
 
-Готовое приложение: `target/release/bundle/macos/Cull Desktop.app`, образ: `target/release/bundle/dmg/`.
+You also see how much space Claude Code, Codex, Cursor and other agents take. Session history is your data, so it is never ticked for cleanup.
 
-## Устройство
+## And the rest of the job
 
-- `crates/core` — ядро без интерфейса: `scan` (обход через getattrlistbulk), `tree` (дерево и снимок), `engine` и `watch` (точечные обновления по FSEvents), `junk` и `git` (что можно убрать), `clean` (проверки и удаление), `grow` (рост папок), `kind` (виды содержимого и репозитории), `history` (SQLite), `layout` (карта).
-- `src-tauri` — окно, значок в строке меню, уведомления, автозапуск, фоновая работа.
-- `ui` — интерфейс на TypeScript без фреймворков.
-- `locales` — переводы, общие для окна и меню. Новый язык: файл с теми же ключами, код в `src-tauri/src/i18n.rs` и название в `ui/src/lib.ts`. Полноту проверяет тест.
+- **Move to iCloud.** Send large files and whole projects, several at once. The original goes to the Trash only after macOS confirms the upload.
+- **Remove apps with their leftovers.** Documents and settings stay unless you tick them.
+- **Find duplicates.** Files are compared by content, and one copy always stays.
+- **Clean on a schedule.** Only caches, logs and build results, and only to the Trash. Off until you turn it on.
+- **Watch from the menu bar.** Free space at a glance, and charts for the folders you track.
 
-## Правила удаления
+## Careful by design
 
-- Только внутри домашней папки. Исключение: приложения из `/Applications`, и только в Корзину. Корневые папки вроде Documents и Library, содержимое `.git` и пути через ссылки запрещены.
-- Перед удалением всё проверяется заново: тот же ли это объект, не хранится ли папка в git, не появилась ли в worktree работа.
-- Worktrees никогда не отмечаются сами. Если в них есть несохранённая работа, стереть их навсегда нельзя, только в Корзину.
+- **Trash first.** The cleaning log can put items back while they are still in the Trash.
+- **Checked twice.** Each item is checked again right before removal, in case something changed since the scan.
+- **Protected places.** Keys, passwords, photos and databases are protected from the start. Add your own folders in one click.
+- **Easy on the SSD.** After the first scan it reads only what changed, with a full rescan once a week.
+- **Private.** The scan stays on your Mac, and the app has no telemetry.
 
-## ИИ-агенты, приложения, облака
+## Get started
 
-- `agents.rs` знает папки Claude, Codex и других агентов. История сессий никогда не отмечается для очистки сама.
-- `apps.rs` ищет остатки приложений по точному идентификатору. Папку по имени берёт, только если имя не занято другой программой. Данные по умолчанию остаются.
-- `cloud.rs` копирует файлы в папку iCloud Drive, ждёт, пока macOS сообщит, что каждый отправлен, и только потом переносит оригинал в Корзину. Репозитории и программы `pack.rs` сначала собирает в один архив и сверяет его с папкой до байта.
-- `offload.rs` ведёт несколько выгрузок сразу. Упаковываются не больше двух папок одновременно, отправка очереди не ждёт. Ход хранится здесь, а не в окне, поэтому окно можно закрыть.
-- Для проверки выгрузки без облака в отладочной сборке: `SPACE_SAFER_CLOUD=/папка`. Отправка при этом изображается, файлы никуда не уходят.
+1. [Download the latest version](https://github.com/legostin/cull-desktop/releases/latest) and drag it to Applications.
+2. Open it and allow Full Disk Access when it asks. Without it, macOS hides Documents, Downloads, Photos and some app data.
+3. Look at the map.
 
-## Уборка, журнал, изменения
+---
 
-- Законченный worktree: всё закоммичено и влито (в том числе через squash), нет отложенного и файлов, которые есть только в нём, больше 3 дней без изменений, внутри не работает программа. Проверка в репозиторий ничего не пишет.
-- `auto.rs` выбирает находки для автоочистки. Она выключена, пока её не включат, работает раз в сутки и только через Корзину. Worktrees, их содержимое, сессии агентов и окружения Python не берёт.
-- Всё удалённое попадает в журнал (`tidy.rs`, таблица `removed`). Возврат ничего не перезаписывает.
-- Прогноз появляется после 3 дней замеров, сравнение после суток.
-- `dupes.rs` читает файлы только по просьбе. Клоны APFS не считает копиями, одна копия всегда остаётся.
-
-## Нагрузка на диск
-
-- Полный обход нужен один раз, раз в неделю и если система потеряла список изменений.
-- Без открытого окна изменения копятся в памяти, изменённые папки читаются раз в 10 минут.
-- Снимок дерева (около 90 МБ) пишется не чаще раза в сутки, замеры истории — несколько килобайт раз в 10 минут.
-
-## Имя
-
-Имя, которое видит человек, задано в `productName` (`src-tauri/tauri.conf.json`) и в `safer_core::NAME`, тест сверяет их. В переводах и на сайте вместо него стоит `{app}`. Идентификатор `app.spacesafer.desktop` остался от первого имени, и менять его не надо: на нём держатся доступ к диску, настройки, история и журнал. Прежние имена перечислены в `FORMER` (`access.rs`): новая версия закрывает такую копию и убирает её в Корзину.
-
-## Выпуск версии
-
-1. Поднимите `version` в `src-tauri/tauri.conf.json`.
-2. `scripts/release.sh "Что нового"` соберёт в `release/` подписанные DMG, архив обновления и `latest.json`. Сам он ничего не публикует.
-3. Опубликуйте файлы командой, которую скрипт напечатает в конце.
-
-Приложение раз в сутки читает `latest.json` последнего выпуска и ставит обновление по кнопке. Архив проверяется ключом обновлений. Закрытая часть ключа лежит вне репозитория, в `~/.config/space-safer/update.key`, пароль к ней в Связке ключей. Если потерять ключ, установленные копии больше не смогут обновляться.
-
-## Проверка на тестовой папке
-
-`HOME`, `SPACE_SAFER_ROOT` и `SPACE_SAFER_DATA` направляют приложение на другую папку. В отладочной сборке `SPACE_SAFER_SAMPLE` задаёт период замеров в секундах, `SPACE_SAFER_SCRIPT` выполняет сценарий JavaScript в окне. Чтобы тестовая копия не мешала установленной, соберите её с другим идентификатором: `--config '{"identifier":"app.spacesafer.test"}'`.
-
-## Записи для README и сайта
-
-`ui/demo` открывает настоящий интерфейс на вымышленном диске, а `record.mjs` снимает его в `docs/*.gif` и `site/public/media`. Нужны Google Chrome, ffmpeg и `playwright-core`:
-
-```bash
-PLAYWRIGHT=/путь/к/playwright-core node ui/demo/record.mjs
-```
+The recordings show the real interface with sample data: folders, projects and sizes are made up. Built with Rust and Tauri. Want to build it yourself or see how it works? Read [CONTRIBUTING.md](CONTRIBUTING.md).

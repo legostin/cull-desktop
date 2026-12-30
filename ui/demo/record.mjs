@@ -124,8 +124,8 @@ try {
     const src = ["-framerate", String(FPS), "-i", path.join(out, "%04d.jpg")];
     ff(...src, "-vf", "scale=1560:-2:flags=lanczos,format=yuv420p", "-c:v", "libx264", "-preset", "veryslow", "-crf", "25", "-tune", "animation", "-movflags", "+faststart", path.join(media, id + ".mp4"));
     ff("-i", path.join(out, "0000.jpg"), "-vf", "scale=1560:-2:flags=lanczos", "-q:v", "4", path.join(media, id + ".jpg"));
-    if (lang === "ru") ff(...src, "-vf", "fps=12.5,scale=1040:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=160:stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle", path.join(docs, name + ".gif"));
-    console.log(id, `${(hand.n / FPS).toFixed(1)} с`, ...[path.join(media, id + ".mp4"), path.join(docs, name + ".gif")].filter(fs.existsSync).map((f) => Math.round(fs.statSync(f).size / 1024) + " КБ"));
+    ff(...src, "-vf", "fps=12.5,scale=1040:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=160:stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle", path.join(docs, id + ".gif"));
+    console.log(id, `${(hand.n / FPS).toFixed(1)} с`, ...[path.join(media, id + ".mp4"), path.join(docs, id + ".gif")].filter(fs.existsSync).map((f) => Math.round(fs.statSync(f).size / 1024) + " КБ"));
   }
 } finally {
   await browser.close();
