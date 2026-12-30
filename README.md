@@ -62,3 +62,5 @@ You also see how much space Claude Code, Codex, Cursor and other agents take. Se
 ---
 
 The recordings show the real interface with sample data: folders, projects and sizes are made up. Built with Rust and Tauri. Want to build it yourself or see how it works? Read [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Released under the [MIT License](LICENSE).
