@@ -184,15 +184,16 @@
     return "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 214"><linearGradient id="g" x2="0" y2="1"><stop stop-color="hsl(${n} 60% 62%)"/><stop offset="1" stop-color="hsl(${(n + 40) % 360} 70% 86%)"/></linearGradient><path fill="url(#g)" d="M0 0h320v214H0z"/><circle cx="${60 + (n % 200)}" cy="58" r="20" fill="#fff" opacity=".8"/><path fill="hsl(${n} 32% 38%)" d="M0 214V150l70-60 60 56 58-76 132 100v44z"/></svg>`);
   };
   const slice = ({ kinds, files }) => {
-    const v = [...nodes.values()].filter((n) => n.name && kinds.includes(n.kind) && (files ? !n.kids?.length : true));
-    return { total: v.reduce((a, n) => a + n.size, 0), pieces: v.map((n, i) => ({ path: n.path, size: n.size, mtime: now - (i + 1) * 9 * DAY, dir: !!n.dir, loose: false })).sort((a, b) => b.size - a.size).slice(0, 40) };
+    const all = [...nodes.values()].filter((n) => n.name && kinds.includes(n.kind)), inner = new Set(all.flatMap((n) => n.kids));
+    const v = all.filter((n) => (files ? !n.dir : !inner.has(n)));
+    return { total: all.filter((n) => !n.kids.length).reduce((a, n) => a + n.size, 0), pieces: v.map((n, i) => ({ path: n.path, size: n.size, mtime: now - (i + 1) * 9 * DAY, dir: !!n.dir, loose: false })).sort((a, b) => b.size - a.size).slice(0, 40) };
   };
   const out = (path) => ({ path, size: drop(path), error: null, soft: [] });
   const icons = window.parent.ICONS ?? {};
   const api = {
     settings: () => settings,
     status: () => ({ disk: { total: TOTAL, used: used(), free: TOTAL - used() }, files: 1284306, outside: OUT, scanned_at: now - 120, scanning: false, ready: true, full_access: true, home: HOME, reclaim: junk.filter((i) => i.picked && i.level === "safe").reduce((a, i) => a + i.size, 0), trash, low: false, forecast: { state: "full", days: 41, per_day: 1.6 * G } }),
-    version: () => ({ now: "0.2.0", new: null, notes: null }),
+    version: () => ({ now: "0.3.0", new: null, notes: null }),
     icon: ({ key }) => icons[key.endsWith(".app") ? "app" : key] ?? icons[""] ?? "",
     junk: () => aged(junk), big_files: () => aged(big()), direct: () => ({ items: aged(direct), asleep: false }), set_age: ({ age }) => { settings.age = age; }, search, slice, thumb, search_small: () => ({ hits: [], total: 0 }), denied: () => [], alerts: () => [[now - 5400, { growth: grown(1)[0] }]].filter((a) => a[1].growth?.causes.length),
     treemap, inside: ({ path }) => ({ kinds: kinds(at(path)), children: at(path).kids.map((k, i) => ({ name: k.name, size: k.size, files: 100, mtime: now - (i + 1) * 3 * DAY, dir: k.dir, denied: false })).sort((a, b) => b.size - a.size) }),

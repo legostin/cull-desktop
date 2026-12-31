@@ -21,9 +21,24 @@ Every finding says what it is and what happens without it. Things your Mac can r
 
 ![Cleanup: opening a group, reading the explanation, moving items to the Trash](docs/clean-en.gif)
 
-It finds app and package manager caches, build results, logs, old installers, Xcode archives, device backups, AI models and large files you have not touched for 90 days. It also shows the Docker build cache and unused images, and the Xcode simulators you no longer need.
+What it finds:
+
+- **Caches and build results** of apps, package managers and Xcode, plus the Docker build cache, unused images and old simulators.
+- **Local AI models** from Ollama, Hugging Face and LM Studio, each with its own size.
+- **Logs**, including large ones inside your projects. If a program is still writing to a log, you see which one.
+- **Old screenshots and screen recordings**, installers and large files you have not touched for 90 days.
+- **Database dumps, device backups and Xcode archives.** They may be the only copy, so they are never ticked for you.
+- **Virtual machines.** Shown so you know where the space went. Remove them in their own app.
+
+Only what you see gets removed. If a tab, a search or a filter hides a ticked item, it stays.
 
 Only want the old stuff? Show what has not changed for a week, two months, a year or any period you like, with separate limits for builds, worktrees and every other kind.
+
+## See your photos and videos, not file names
+
+Click Media on the bar, and your largest photos and videos show up as pictures. Click one to look at it in Quick Look, or send it to iCloud right from there.
+
+![Media: the largest photos and videos as thumbnails](docs/media-en.gif)
 
 ## Know what grew, and why
 
@@ -41,7 +56,7 @@ You also see how much space Claude Code, Codex, Cursor and other agents take. Se
 
 ## And the rest of the job
 
-- **Move to iCloud.** Send large files and whole projects, several at once. The original goes to the Trash only after macOS confirms the upload.
+- **Move to iCloud.** Send large files and whole projects, several at once. The original goes to the Trash only after macOS confirms the upload. Quit the app or restart your Mac halfway, and the upload picks up at the next launch.
 - **Remove apps with their leftovers.** Documents and settings stay unless you tick them.
 - **Search the whole disk.** Large files and folders appear as you type. Press Space to look inside a file without opening it.
 - **Find duplicates.** Files are compared by content, and one copy always stays.
@@ -50,7 +65,7 @@ You also see how much space Claude Code, Codex, Cursor and other agents take. Se
 
 ## Careful by design
 
-- **Trash first.** Docker data and simulators are the exception: they are deleted right away, only by their own button. The cleaning log can put items back while they are still in the Trash.
+- **Trash first.** Docker data, simulators and Ollama models are the exception: they are deleted right away, only by their own button. The cleaning log can put items back while they are still in the Trash.
 - **Checked twice.** Each item is checked again right before removal, in case something changed since the scan.
 - **Protected places.** Keys, passwords, photos and databases are protected from the start. Add your own folders in one click.
 - **Easy on the SSD.** After the first scan it reads only what changed, with a full rescan once a week.

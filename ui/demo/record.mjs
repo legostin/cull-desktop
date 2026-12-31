@@ -89,6 +89,16 @@ const SCENES = {
     await h.to(".entry .causes", 0.2); await h.hold(1.1);
     await h.click(".tools .seg button:nth-child(2)", 0.5); await h.hold(1.6);
   }],
+  /** Самые большие фото и видео картинками. */
+  media: ["home", async (h) => {
+    await h.hold(0.8);
+    await h.click('.hero .bar [data-part$="media"]'); await h.hold(0.5);
+    await h.app.locator(".slice").evaluate((e) => e.scrollIntoView({ behavior: "smooth" })); await h.hold(1.2);
+    await h.to(".tile:nth-child(2) .frame"); await h.hold(0.6); await h.to(".tile:nth-child(8) .frame"); await h.hold(0.4);
+    await h.to('.tile:nth-child(8) .acts button'); await h.hold(0.9);
+    await h.click(".slice .seg button:nth-child(2)"); await h.hold(1.3);
+    await h.click(".slice .seg button:nth-child(1)"); await h.hold(1.2);
+  }],
   /** Законченные worktrees одной кнопкой. */
   trees: ["clean/worktree", async (h) => {
     await h.hold(1);
