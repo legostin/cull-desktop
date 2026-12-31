@@ -416,7 +416,7 @@
  "clean.why": "De quoi s’agit-il et pourquoi le supprimer",
  "hint.apps": "La taille inclut les données. Une app supprimée va dans la Corbeille avec ses restes.",
  "hint.changes": "Ce qui a grossi et ce qui s’est libéré depuis le jour choisi.",
- "hint.clean": "Seul ce que le Mac peut recréer est coché. Rien n’est supprimé sans votre confirmation.",
+ "hint.clean": "L’app ne coche d’elle-même que ce que le Mac peut recréer. Rien n’est supprimé sans votre confirmation.",
  "hint.journal": "Tout ce que l’app a supprimé. Ce qui est encore dans la Corbeille peut être remis en place.",
  "hint.map": "Plus le bloc est grand, plus il occupe de place. Cliquez pour les détails, double-cliquez pour ouvrir un dossier.",
  "hint.repos": "De quoi se composent vos projets. Cliquez sur un nom pour le voir sur la carte.",
@@ -604,5 +604,10 @@
  "cloud.wake": "Reprise après le redémarrage",
  "shield.lost": "Impossible de lire la liste des dossiers protégés : rien n’est supprimé pour l’instant. Vérifiez-la dans les réglages",
  "shield.anew": "Enregistrer à nouveau la liste",
- "err.internal": "Erreur interne. L’app continue de fonctionner, la cause est notée dans le journal des erreurs"
+ "err.internal": "Erreur interne. L’app continue de fonctionner, la cause est notée dans le journal des erreurs",
+ "clean.pick_all": "Tout sélectionner",
+ "clean.pick_none": "Tout désélectionner",
+ "clean.pick_hint": "Sélectionne tout ce que la liste affiche, sauf la corbeille",
+ "clean.pick_review": "À vérifier dans la sélection : {n}",
+ "clean.pick_direct": "Supprimés avec leur propre bouton, sans passer par la corbeille : {n}"
 }

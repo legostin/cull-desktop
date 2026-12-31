@@ -416,7 +416,7 @@
  "clean.why": "Che cos’è e perché si può eliminare",
  "hint.apps": "La dimensione include i dati. Rimuovendo un’app, l’app e i suoi resti vanno nel Cestino.",
  "hint.changes": "Che cosa è cresciuto e che cosa si è liberato dal giorno scelto.",
- "hint.clean": "È selezionato solo ciò che il Mac può ricreare. Nulla viene eliminato senza la tua conferma.",
+ "hint.clean": "Da sola l’app seleziona soltanto ciò che il Mac può ricreare. Nulla viene eliminato senza la tua conferma.",
  "hint.journal": "Tutto ciò che l’app ha eliminato. Quello che è ancora nel Cestino si può ripristinare.",
  "hint.map": "Più grande è il blocco, più spazio occupa. Fai clic per i dettagli, doppio clic per aprire una cartella.",
  "hint.repos": "Di che cosa sono fatti i tuoi progetti. Fai clic su un nome per vederlo sulla mappa.",
@@ -604,5 +604,10 @@
  "cloud.wake": "Riprendo dopo il riavvio",
  "shield.lost": "Impossibile leggere l’elenco delle cartelle protette, quindi ora non viene eliminato nulla. Controllalo nelle impostazioni",
  "shield.anew": "Salva di nuovo l’elenco",
- "err.internal": "Errore interno. L’app continua a funzionare, la causa è nel registro degli errori"
+ "err.internal": "Errore interno. L’app continua a funzionare, la causa è nel registro degli errori",
+ "clean.pick_all": "Seleziona tutto",
+ "clean.pick_none": "Deseleziona tutto",
+ "clean.pick_hint": "Seleziona tutto ciò che l’elenco mostra ora, tranne il Cestino",
+ "clean.pick_review": "Selezionati da controllare: {n}",
+ "clean.pick_direct": "Eliminati con il loro pulsante, senza passare dal Cestino: {n}"
 }

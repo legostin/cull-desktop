@@ -416,7 +416,7 @@
  "clean.why": "What is this and why can it go",
  "hint.apps": "Size includes the app’s data. Removing an app moves it and its leftovers to the Trash.",
  "hint.changes": "What grew and what freed up since the chosen day.",
- "hint.clean": "Only what your Mac can recreate is ticked. Nothing goes without your confirmation.",
+ "hint.clean": "By itself the app ticks only what your Mac can recreate. Nothing goes without your confirmation.",
  "hint.journal": "Everything this app has removed. Items still in the Trash can be put back.",
  "hint.map": "The bigger the block, the more space it takes. Click for details, double-click to open a folder.",
  "hint.repos": "What your projects are made of. Click a name to see it on the map.",
@@ -604,5 +604,10 @@
  "cloud.wake": "Continuing after a restart",
  "shield.lost": "The list of protected folders could not be read, so nothing is being deleted right now. Check it in Settings",
  "shield.anew": "Save the list again",
- "err.internal": "Internal error. The app keeps working, and the cause is saved in the error log"
+ "err.internal": "Internal error. The app keeps working, and the cause is saved in the error log",
+ "clean.pick_all": "Select all",
+ "clean.pick_none": "Deselect all",
+ "clean.pick_hint": "Selects everything the list shows now, except the Trash",
+ "clean.pick_review": "Selected items worth checking: {n}",
+ "clean.pick_direct": "Deleted with their own button, without the Trash: {n}"
 }

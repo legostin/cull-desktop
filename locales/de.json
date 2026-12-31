@@ -416,7 +416,7 @@
  "clean.why": "Was ist das und warum kann es weg",
  "hint.apps": "Die Größe enthält die App-Daten. Beim Entfernen kommt die App samt Resten in den Papierkorb.",
  "hint.changes": "Was seit dem gewählten Tag gewachsen ist und was frei wurde.",
- "hint.clean": "Markiert ist nur, was der Mac neu erstellen kann. Ohne deine Bestätigung wird nichts gelöscht.",
+ "hint.clean": "Von selbst markiert die App nur, was der Mac neu erstellen kann. Ohne deine Bestätigung wird nichts gelöscht.",
  "hint.journal": "Alles, was die App entfernt hat. Was noch im Papierkorb liegt, lässt sich zurücklegen.",
  "hint.map": "Je größer der Block, desto mehr Platz belegt er. Klicken für Details, doppelklicken öffnet den Ordner.",
  "hint.repos": "Woraus deine Projekte bestehen. Klicke auf einen Namen, um ihn auf der Karte zu sehen.",
@@ -602,7 +602,12 @@
  "clean.direct_ollama": "Ollama-Modelle werden sofort gelöscht, ohne Papierkorb",
  "err.ollama": "Die Liste der Ollama-Modelle ist nicht lesbar",
  "cloud.wake": "Wird nach dem Neustart fortgesetzt",
- "shield.lost": "Die Liste der geschützten Ordner konnte nicht gelesen werden, daher wird gerade nichts gelöscht. Prüfen Sie sie in den Einstellungen",
+ "shield.lost": "Die Liste der geschützten Ordner konnte nicht gelesen werden, daher wird gerade nichts gelöscht. Prüfe sie in den Einstellungen",
  "shield.anew": "Liste neu speichern",
- "err.internal": "Interner Fehler. Die App läuft weiter, die Ursache steht im Fehlerprotokoll"
+ "err.internal": "Interner Fehler. Die App läuft weiter, die Ursache steht im Fehlerprotokoll",
+ "clean.pick_all": "Alles auswählen",
+ "clean.pick_none": "Auswahl aufheben",
+ "clean.pick_hint": "Wählt alles aus, was die Liste gerade zeigt, außer dem Papierkorb",
+ "clean.pick_review": "In der Auswahl zu prüfen: {n}",
+ "clean.pick_direct": "Über eigene Schaltfläche und ohne Papierkorb gelöscht: {n}"
 }

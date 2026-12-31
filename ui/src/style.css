@@ -284,6 +284,9 @@ summary::-webkit-details-marker { display: none; }
 button[aria-expanded=true] > .chevron { rotate: 225deg; translate: 0 2px; }
 .kindset .listing { border-top: 1px solid var(--line); }
 .kindset .notice { background: var(--fill); box-shadow: none; margin: 0 0 12px; }
+.picks { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; margin: -2px 0 -6px; }
+.picks .link:first-child { margin-inline-start: -8px; }
+.picks .muted { font-size: 12px; }
 .action { display: flex; align-items: center; gap: 8px; padding: 12px 24px; margin: 0 -24px; border-top: 1px solid var(--line); background: var(--bg); }
 .action p { margin-inline-end: auto; }
 .action .figure { font-size: 22px; margin-inline-end: 8px; }
@@ -385,7 +388,7 @@ dialog h2 { font-size: 17px; line-height: 23px; }
   .mapwrap { grid-template-columns: minmax(0, 1fr) 240px; }
   .lead2, .delta { grid-template-columns: minmax(0, 1fr); }
   .reclaim { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
-  .under-top .row:last-child { flex: 1 1 100%; }
+  .under-top > .row { flex: 1 1 100%; }
   .under-top input[type=search] { flex: 1; width: 160px; }
   .reclaim .row { flex-wrap: nowrap; }
 }

@@ -2,7 +2,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { lineChart, spark, type Point } from "./charts";
 import { ageSelect } from "./age";
-import { chosen, cleanItems, FACE, isDirect, isFile, ORDER, report, sum, type Item } from "./cleaning";
+import { chosen, cleanItems, FACE, isDirect, isFile, isTicked, ORDER, report, resetTicks, sum, type Item } from "./cleaning";
 import { offload } from "./cloud";
 import { copyTag } from "./copies";
 import { act, badge, blank, by, entry, figure, guard, listing, look, picture, reveal, seg, sorter, waiting } from "./kit";
@@ -29,7 +29,7 @@ export function cleanPage(at = ""): Page {
   // Сюда ведёт предупреждение о нехватке места: прежние отметки снимаем, остаётся только безопасное.
   const low = at === "low";
   if (low) {
-    chosen.clear();
+    resetTicks(false);
     level = "safe";
     at = "";
   }
@@ -38,8 +38,12 @@ export function cleanPage(at = ""): Page {
   const order = sorter<Item>("clean", { size: by.size, date: by.date, name: by.name((i) => i.title) }, () => draw());
   const find = h("input", { type: "search", placeholder: t("clean.search"), "aria-label": t("clean.search"), oninput: () => draw() });
   const age = h("span");
+  const pickAll = h("button", { class: "link", title: t("clean.pick_hint"), onclick: () => { pickable().forEach((i) => chosen.set(i.path, true)); draw(); } }, t("clean.pick_all"));
+  const pickNone = h("button", { class: "link", onclick: () => { resetTicks(true); draw(); } }, t("clean.pick_none"));
+  const told = h("span", { class: "muted", "aria-live": "polite" });
+  const picks = h("div", { class: "picks" }, pickAll, pickNone, told);
   main.append(header(t("nav.clean"), t("hint.clean"), [h("button", { onclick: () => show("dupes") }, t("dupes.title")), h("button", { onclick: () => show("journal") }, t("journal.title"))]),
-    h("div", { class: "under-top" }, seg(LEVELS, level, (l) => t(l === "all" ? "clean.all" : l === "safe" ? "map.safe" : "map.review"), (l) => { level = l; only = undefined; draw(); }), h("div", { class: "row" }, find, age, order.el)), body, bar);
+    h("div", { class: "under-top" }, seg(LEVELS, level, (l) => t(l === "all" ? "clean.all" : l === "safe" ? "map.safe" : "map.review"), (l) => { level = l; only = undefined; draw(); }), h("div", { class: "row" }, find, age, order.el), picks), body, bar);
   let items: Item[] = [];
   let big: Item[] = [];
   /** Docker и симуляторы: приходят позже остального. */
@@ -48,7 +52,7 @@ export function cleanPage(at = ""): Page {
   let first: Set<string> | undefined;
   const ahead = (a: Item, b: Item) => +first!.has(b.path) - +first!.has(a.path);
   const isFree = (i: Item) => i.level !== "blocked" && !i.busy;
-  const isOn = (i: Item) => isFree(i) && (chosen.get(i.path) ?? i.picked);
+  const isOn = (i: Item) => isFree(i) && isTicked(i);
   const tickAll = (v: Item[], label: string) => {
     const free = v.filter(isFree), on = free.filter(isOn).length;
     const box = h("input", { type: "checkbox", "aria-label": label, disabled: !free.length, checked: on > 0 && on === free.length, onclick: (e: Event) => e.stopPropagation(), onchange: (e: Event) => { free.forEach((i) => chosen.set(i.path, (e.target as HTMLInputElement).checked)); draw(); } });
@@ -62,11 +66,20 @@ export function cleanPage(at = ""): Page {
     return (all || !i.young) && (level === "all" || i.level === level) && (!q || i.title.toLowerCase().includes(q) || i.path.toLowerCase().includes(q));
   };
   /** Что уйдёт по кнопкам внизу. Скрытое фильтром сюда не попадает: удалять можно только то, что человек видит. */
-  const marked = () => items.filter((i) => isOn(i) && !i.young && fits(i));
+  const marked = () => items.filter((i) => isOn(i) && fits(i));
   /** Только отмеченное. Состав застывает при нажатии, чтобы снятая строка не исчезала под курсором. */
   let only: Set<string> | undefined;
+  /** Что отметит «Выбрать все»: видимое в списке. Корзину не трогаем, у неё своя кнопка, и вернуть из неё удалённое нельзя. */
+  const pickable = () => [...items, ...direct].filter((i) => isFree(i) && i.kind !== "trash" && fits(i) && (!only || only.has(i.path)));
+  /** Рядом с кнопками видно, сколько рискованного среди отмеченного и что кнопки внизу не тронут. */
+  const drawPicks = () => {
+    const can = pickable(), away = direct.filter((i) => isOn(i) && fits(i)), risky = marked().filter((i) => i.level === "review").length;
+    pickAll.disabled = can.every(isOn);
+    pickNone.disabled = ![...items, ...direct].some(isOn);
+    told.replaceChildren([risky > 0 && t("clean.pick_review", { n: num(risky) }), away.length > 0 && t("clean.pick_direct", { n: num(away.length) })].filter(Boolean).join(". "));
+  };
   const drawBar = () => {
-    const on = marked(), hidden = items.filter((i) => isOn(i) && !i.young).length - on.length;
+    const on = marked(), hidden = items.filter(isOn).length - on.length;
     bar.replaceChildren(h("p", null, figure(sum(on)), h("span", { class: "muted" }, t("clean.selected", { n: num(on.length) })),
       (only || on.length > 0) && h("button", { class: "link", "aria-pressed": String(!!only), onclick: () => { only = only ? undefined : new Set(on.map((i) => i.path)); body.scrollTop = 0; draw(); } }, t(only ? "clean.show_all" : "clean.show_marked")),
       hidden > 0 && h("span", { class: "muted aside-note" }, t("clean.marked_hidden", { n: num(hidden) }))),
@@ -133,6 +146,7 @@ export function cleanPage(at = ""): Page {
     if (asleep) body.append(h("p", { class: "aside muted" }, t("clean.docker_off")));
     body.scrollTop = y;
     drawBar();
+    drawPicks();
   };
   const run = (forever: boolean) => cleanItems(marked(), forever, (on) => bar.classList.toggle("busy", on)).then(() => refresh());
   const refresh = () => guard(body, async () => {

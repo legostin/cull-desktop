@@ -416,7 +416,7 @@
  "clean.why": "O que é e por que pode ser apagado",
  "hint.apps": "O tamanho inclui os dados. Ao remover um app, ele e seus restos vão para o Lixo.",
  "hint.changes": "O que cresceu e o que foi liberado desde o dia escolhido.",
- "hint.clean": "Só está marcado o que o Mac consegue recriar. Nada é apagado sem a sua confirmação.",
+ "hint.clean": "Por conta própria, o app só marca o que o Mac consegue recriar. Nada é apagado sem a sua confirmação.",
  "hint.journal": "Tudo o que o app removeu. O que ainda está no Lixo pode ser devolvido.",
  "hint.map": "Quanto maior o bloco, mais espaço ele ocupa. Clique para ver detalhes e clique duas vezes para abrir uma pasta.",
  "hint.repos": "Do que seus projetos são feitos. Clique em um nome para vê-lo no mapa.",
@@ -604,5 +604,10 @@
  "cloud.wake": "Continuando após reiniciar",
  "shield.lost": "Não foi possível ler a lista de pastas protegidas, por isso nada está sendo apagado agora. Confira a lista nos ajustes",
  "shield.anew": "Salvar a lista de novo",
- "err.internal": "Erro interno. O app continua funcionando, e a causa está no registro de erros"
+ "err.internal": "Erro interno. O app continua funcionando, e a causa está no registro de erros",
+ "clean.pick_all": "Selecionar tudo",
+ "clean.pick_none": "Desmarcar tudo",
+ "clean.pick_hint": "Seleciona tudo o que a lista mostra agora, menos o Lixo",
+ "clean.pick_review": "Selecionados que vale conferir: {n}",
+ "clean.pick_direct": "Apagados com um botão próprio, sem passar pelo Lixo: {n}"
 }

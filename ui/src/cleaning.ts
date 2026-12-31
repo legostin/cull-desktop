@@ -24,6 +24,11 @@ export const isFile = (i: Item) => ["big_file", "download", "capture", "dump"].i
 
 /** Что человек отметил или снял сам. */
 export const chosen = new Map<string, boolean>();
+/** Человек снял все выделения: то, что найдётся позже, само уже не отмечается. */
+let bare = false;
+export const isTicked = (i: Item) => chosen.get(i.path) ?? (i.picked && !bare);
+/** `empty`: снять всё. Иначе вернуть отметки, которые предлагает программа. */
+export const resetTicks = (empty: boolean) => { chosen.clear(); bare = empty; };
 
 /** Сумма без двойного счёта вложенных папок. */
 export const sum = (v: Item[]) => {

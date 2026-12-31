@@ -416,7 +416,7 @@
  "clean.why": "Bu nedir ve neden silinebilir",
  "hint.apps": "Boyuta uygulama verileri dahildir. Kaldırılan uygulama kalıntılarıyla birlikte Çöp Sepeti’ne gider.",
  "hint.changes": "Seçilen günden beri büyüyenler ve boşalanlar.",
- "hint.clean": "Yalnızca Mac’in yeniden oluşturabildikleri işaretli. Onayınız olmadan hiçbir şey silinmez.",
+ "hint.clean": "Uygulama kendiliğinden yalnızca Mac’in yeniden oluşturabildiklerini işaretler. Onayınız olmadan hiçbir şey silinmez.",
  "hint.journal": "Uygulamanın sildiği her şey. Hâlâ Çöp Sepeti’nde olanlar geri konabilir.",
  "hint.map": "Blok ne kadar büyükse o kadar çok yer kaplar. Ayrıntılar için tıklayın, klasörü açmak için çift tıklayın.",
  "hint.repos": "Projelerinizin içeriği. Haritada görmek için ada tıklayın.",
@@ -604,5 +604,10 @@
  "cloud.wake": "Yeniden başlatmadan sonra sürüyor",
  "shield.lost": "Korunan klasörlerin listesi okunamadı, bu yüzden şu anda hiçbir şey silinmiyor. Listeyi ayarlardan kontrol edin",
  "shield.anew": "Listeyi yeniden kaydet",
- "err.internal": "İç hata. Uygulama çalışmaya devam ediyor, nedeni hata günlüğüne yazıldı"
+ "err.internal": "İç hata. Uygulama çalışmaya devam ediyor, nedeni hata günlüğüne yazıldı",
+ "clean.pick_all": "Tümünü seç",
+ "clean.pick_none": "Tüm seçimi kaldır",
+ "clean.pick_hint": "Çöp Sepeti dışında listede şu anda görünen her şeyi seçer",
+ "clean.pick_review": "Seçilenlerden kontrol edilmesi gereken: {n}",
+ "clean.pick_direct": "Kendi düğmesiyle, Çöp Sepeti’ne gitmeden silinir: {n}"
 }
