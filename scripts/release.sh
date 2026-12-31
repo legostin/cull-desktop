@@ -23,10 +23,12 @@ pnpm tauri build --bundles app
 codesign --verify --deep --strict "$APP"
 if grep -rqaF "$HOME/" "$APP"; then echo "В сборке остались пути $HOME" >&2; exit 1; fi
 notarize() { xcrun notarytool submit "$1" --keychain-profile space-safer --wait }
+# Сервер отметок Apple иногда не отвечает с первого раза.
+staple() { for i in 1 2 3 4 5 6; do xcrun stapler staple "$1" && return; sleep $((i * 10)); done; return 1 }
 if [[ ${NOTARIZE:-1} == 1 ]]; then
   ditto -c -k --keepParent "$APP" $OUT/app.zip
   notarize $OUT/app.zip; rm $OUT/app.zip
-  xcrun stapler staple "$APP"
+  staple "$APP"
 fi
 # Архив обновления делаем после отметки Apple, чтобы она была внутри.
 TAR=$OUT/${FILE}_${V}_aarch64.app.tar.gz
@@ -36,7 +38,7 @@ DMG=$OUT/${FILE}_${V}_aarch64.dmg
 T=$(mktemp -d); ditto "$APP" "$T/${APP:t}"; ln -s /Applications $T/Applications
 hdiutil create -quiet -volname "$NAME" -srcfolder $T -format UDZO -ov $DMG; rm -r $T
 codesign --sign "$ID" --timestamp $DMG
-if [[ ${NOTARIZE:-1} == 1 ]]; then notarize $DMG; xcrun stapler staple $DMG; fi
+if [[ ${NOTARIZE:-1} == 1 ]]; then notarize $DMG; staple $DMG; fi
 V=$V FILE=$FILE NOTES=${1:-} SIG=$(<$TAR.sig) python3 - > $OUT/latest.json <<'P'
 import datetime, json, os
 v = os.environ["V"]
