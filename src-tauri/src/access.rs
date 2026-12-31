@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use parking_lot::Mutex;
 use std::sync::atomic::Ordering::*;
 use std::time::{Duration, Instant};
 use tauri::AppHandle;
@@ -148,15 +148,15 @@ pub fn state(s: &App) -> Access {
 /// Видимых папок стало больше: старые размеры сравнивать не с чем, поэтому история папок начинается заново.
 pub fn widen(app: &AppHandle, s: &Shared) {
     static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap();
+    let _one = ONE.lock();
     let full = s.full_access.load(Acquire);
     s.engine.set_skip(skip(&s.home, full, &s.json::<Vec<String>>("open_folders")));
     {
-        let h = s.history.lock().unwrap();
+        let h = s.history.lock();
         let _ = h.forget_dirs();
         let _ = h.set("full_access", &(full as u8).to_string());
     }
-    s.recent.lock().unwrap().clear();
+    s.recent.lock().clear();
     // Идущий обход новых папок уже не увидит: ждём его конца и читаем заново.
     while s.engine.scanning.load(Acquire) {
         std::thread::sleep(Duration::from_millis(200));
@@ -196,12 +196,12 @@ pub fn install(app: &AppHandle, s: &App) -> Result<(), Msg> {
     if placed(&from, &s.home) {
         return Ok(());
     }
-    if s.cleaning.load(Acquire) || crate::offload::busy() {
+    if s.hands.load(Acquire) > 0 || crate::offload::busy() {
         return Err("err.busy".into());
     }
     let to = target(&s.home, &from);
     place(&from, &to)?;
-    let _ = s.history.lock().unwrap().set("moved", "1");
+    let _ = s.history.lock().set("moved", "1");
     let _ = s.engine.save();
     after_exit(&to, "access")?;
     app.exit(0);
@@ -299,7 +299,7 @@ fn after_exit(app: &Path, page: &str) -> Result<(), Msg> {
 
 /// Перезапуск, после которого действует только что выданный доступ.
 pub fn restart(app: &AppHandle, s: &App) -> Result<(), Msg> {
-    if s.cleaning.load(Acquire) || crate::offload::busy() {
+    if s.hands.load(Acquire) > 0 || crate::offload::busy() {
         return Err("err.busy".into());
     }
     let _ = s.engine.save();

@@ -15,7 +15,7 @@ use objc2_app_kit::{NSRunningApplication, NSWindow, NSWindowButton};
 use objc2_foundation::{NSProcessInfo, NSString};
 use std::path::PathBuf;
 use std::process::Child;
-use std::sync::Mutex;
+use parking_lot::Mutex;
 use std::sync::atomic::Ordering::*;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -141,7 +141,7 @@ pub fn open(app: &AppHandle) {
         return;
     }
     stay_closed();
-    *WATCH.lock().unwrap() = access::watch_exit();
+    *WATCH.lock() = access::watch_exit();
     let a = app.clone();
     let _ = app.run_on_main_thread(move || {
         if a.get_webview_window("helper").is_some() {
@@ -174,7 +174,7 @@ pub fn open(app: &AppHandle) {
 
 /// Человек закрывает программу сам, открывать её снова не нужно.
 pub fn stay_closed() {
-    if let Some(mut c) = WATCH.lock().unwrap().take() {
+    if let Some(mut c) = WATCH.lock().take() {
         let _ = c.kill();
         let _ = c.wait();
     }

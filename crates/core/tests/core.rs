@@ -81,7 +81,7 @@ fn new_clones_add_nothing_between_scans() {
     file(format!("{r}/app/b.bin"), 3 * M);
     let e = Engine::new(&r, HashSet::new(), format!("{snap}/s").into());
     e.full_scan();
-    let size = || e.tree.read().unwrap().nodes[0].size;
+    let size = || e.tree.read().nodes[0].size;
     sh(Path::new(&r), "mkdir -p tmp && cp -cR app tmp/c1 && cp -cR app tmp/c2 && cp -cR app tmp/c3");
     e.refresh([(r.clone(), false)].into());
     assert_eq!(size(), 7 * M as u64, "новая папка с клонами");
@@ -164,11 +164,11 @@ fn refresh_equals_full_scan() {
     fs::rename(format!("{r}/p7"), format!("{r}/p1/moved")).unwrap();
     let dirs = ["", "/p4/x", "/p5/x", "/p6", "/p1", "/p3/x"];
     e.refresh(dirs.iter().map(|d| (format!("{r}{d}"), false)).collect());
-    assert_eq!(flat(&e.tree.read().unwrap()), flat(&full(&r)));
+    assert_eq!(flat(&e.tree.read()), flat(&full(&r)));
     // Снимок переживает перезапуск.
     e.save().unwrap();
     let (t, _, _) = Tree::load(&e.snapshot).unwrap();
-    assert_eq!(flat(&t), flat(&e.tree.read().unwrap()));
+    assert_eq!(flat(&t), flat(&e.tree.read()));
     // Обрезанный снимок отвергается, а не роняет программу.
     let b = fs::read(&e.snapshot).unwrap();
     fs::write(&e.snapshot, &b[..b.len() / 2]).unwrap();
@@ -184,7 +184,7 @@ fn live_events_arrive() {
     e.full_scan();
     file(format!("{r}/a/two.bin"), 8 * M);
     let start = std::time::Instant::now();
-    while e.tree.read().unwrap().nodes[0].size < 10 * M as u64 {
+    while e.tree.read().nodes[0].size < 10 * M as u64 {
         assert!(start.elapsed().as_secs() < 15, "события не дошли");
         std::thread::sleep(std::time::Duration::from_millis(100));
         e.catch_up(0);
@@ -194,13 +194,89 @@ fn live_events_arrive() {
     drop(e);
     file(format!("{r}/b/three.bin"), 4 * M);
     let e = Engine::new(&r, HashSet::new(), format!("{snap}/s").into());
-    assert!(e.restore());
+    assert_eq!(e.restore(), safer_core::engine::Kept::Good);
     let start = std::time::Instant::now();
-    while e.tree.read().unwrap().nodes[0].size < 14 * M as u64 {
+    while e.tree.read().nodes[0].size < 14 * M as u64 {
         assert!(start.elapsed().as_secs() < 15, "история не дошла");
         std::thread::sleep(std::time::Duration::from_millis(100));
         e.catch_up(0);
     }
+}
+
+#[test]
+fn old_map_is_shown_and_read_again() {
+    use safer_core::engine::{Kept, WEEK};
+    let (_d, r) = tmp();
+    let (_s, snap) = tmp();
+    file(format!("{r}/a/one.bin"), 2 * M);
+    let snap = std::path::PathBuf::from(format!("{snap}/s"));
+    let e = Engine::new(&r, HashSet::new(), snap.clone());
+    e.full_scan();
+    // Снимку восемь дней, и за это время папка выросла.
+    e.tree.read().save(&snap, 1, now() - WEEK - 86_400).unwrap();
+    drop(e);
+    file(format!("{r}/a/two.bin"), 8 * M);
+    let e = Engine::new(&r, HashSet::new(), snap);
+    assert_eq!(e.restore(), Kept::Old);
+    assert!(e.ready() && e.tree.read().nodes[0].size < 3 * M as u64, "сначала прежняя карта");
+    // Программа не закрывалась неделю: полный скан проходит и без потерянных событий.
+    assert_eq!(e.catch_up(i64::MAX / 2), 1);
+    assert!(e.tree.read().nodes[0].size >= 10 * M as u64);
+    assert!(now() - e.scanned_at.load(std::sync::atomic::Ordering::Relaxed) < 60);
+}
+
+#[test]
+fn removal_during_a_scan_is_not_lost() {
+    let (_d, r) = tmp();
+    let (_s, snap) = tmp();
+    for i in 0..400 {
+        file(format!("{r}/d{}/f{i}/x.bin", i % 20), 10);
+    }
+    let e = Engine::new(&r, HashSet::new(), format!("{snap}/s").into());
+    e.full_scan();
+    std::thread::scope(|s| {
+        let scans = s.spawn(|| (0..20).for_each(|_| assert!(e.full_scan())));
+        for i in 0..20 {
+            let p = format!("{r}/d{i}");
+            fs::remove_dir_all(&p).unwrap();
+            e.removed(&[p]);
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        scans.join().unwrap();
+    });
+    assert_eq!(flat(&e.tree.read()), flat(&full(&r)));
+}
+
+#[test]
+fn cleaning_stops_between_items() {
+    let (_d, h) = tmp();
+    for n in ["a", "b"] {
+        file(format!("{h}/Library/Caches/com.{n}/c.bin"), 8 * M);
+    }
+    let items = find(&full(&h), &h, now());
+    assert_eq!(items.len(), 2);
+    let mut told = vec![];
+    let out = clean::clean(&items, &calm(&h), true, &Default::default(), |_, o| {
+        // К этому мигу объект уже удалён, поэтому записать его в журнал можно сразу.
+        told.push((o.path.clone(), Path::new(&o.path).exists()));
+        false
+    });
+    assert_eq!((out.len(), told), (1, vec![(items[0].path.clone(), false)]));
+    assert!(Path::new(&items[1].path).exists());
+}
+
+#[test]
+fn hurry_lifts_the_background_pace() {
+    use safer_core::sys::{Hurry, yield_disk, yielding};
+    yield_disk(true);
+    assert!(yielding());
+    let (a, b) = (Hurry::new(), Hurry::new());
+    drop(a);
+    assert!(!yielding());
+    drop(b);
+    assert!(yielding());
+    yield_disk(false);
+    assert!(!yielding());
 }
 
 #[test]
@@ -260,17 +336,17 @@ fn worktrees_are_judged_and_kept_when_dirty() {
     // Между показом и удалением в чистом дереве появилась работа: не трогаем.
     let clean_item = level("clean").clone();
     file(format!("{h}/clean/work.txt"), 5);
-    let o = clean::clean(std::slice::from_ref(&clean_item), &calm(&h), true, &Default::default(), |_, _| {});
+    let o = clean::clean(std::slice::from_ref(&clean_item), &calm(&h), true, &Default::default(), |_, _| true);
     assert_eq!(o[0].error.as_ref().unwrap().code, "err.changed");
     assert!(Path::new(&format!("{h}/clean/f.bin")).exists());
-    let o = clean::clean(&[level("locked").clone()], &calm(&h), true, &Default::default(), |_, _| {});
+    let o = clean::clean(&[level("locked").clone()], &calm(&h), true, &Default::default(), |_, _| true);
     assert!(o[0].error.is_some());
     // Несохранённую работу нельзя стереть безвозвратно, даже если попросили.
-    let o = clean::clean(&[level("dirty").clone(), level("detached").clone()], &calm(&h), true, &Default::default(), |_, _| {});
+    let o = clean::clean(&[level("dirty").clone(), level("detached").clone()], &calm(&h), true, &Default::default(), |_, _| true);
     assert!(o.iter().all(|o| o.error.as_ref().unwrap().code == "err.only_trash"));
     // Без новой работы удаляется, ветка в основном репозитории остаётся.
     fs::remove_file(format!("{h}/clean/work.txt")).unwrap();
-    let o = clean::clean(&[clean_item], &calm(&h), true, &Default::default(), |_, _| {});
+    let o = clean::clean(&[clean_item], &calm(&h), true, &Default::default(), |_, _| true);
     assert_eq!(o[0].error, None);
     assert!(!Path::new(&format!("{h}/clean")).exists());
     assert!(git::git(&m, &["rev-parse", "clean"]).is_ok());
@@ -309,10 +385,10 @@ fn replaced_or_tracked_is_refused() {
     let i = find_it();
     fs::rename(format!("{m}/node_modules"), format!("{m}/keep")).unwrap();
     file(format!("{m}/node_modules/mine.txt"), 8 * M);
-    let o = clean::clean(&[i], &calm(&h), true, &Default::default(), |_, _| {});
+    let o = clean::clean(&[i], &calm(&h), true, &Default::default(), |_, _| true);
     assert_eq!(o[0].error.as_ref().unwrap().code, "err.replaced");
     sh(Path::new(&m), "git add -f node_modules");
-    let o = clean::clean(&[find_it()], &calm(&h), true, &Default::default(), |_, _| {});
+    let o = clean::clean(&[find_it()], &calm(&h), true, &Default::default(), |_, _| true);
     assert_eq!(o[0].error.as_ref().unwrap().code, "err.tracked");
     assert!(Path::new(&format!("{m}/node_modules/mine.txt")).exists());
 }
@@ -483,7 +559,7 @@ fn busy_folder_is_read_once_and_snapshot_is_not_rewritten() {
     }
     std::thread::sleep(std::time::Duration::from_secs(2));
     assert!(e.catch_up(0) <= 3);
-    assert_eq!(e.tree.read().unwrap().nodes[0].files, 301);
+    assert_eq!(e.tree.read().nodes[0].files, 301);
     let written = || fs::metadata(&e.snapshot).unwrap().modified().unwrap();
     let was = written();
     e.save_if_older(3600).unwrap();

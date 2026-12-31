@@ -5,7 +5,7 @@ use crate::msg::Msg;
 use crate::tree::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use parking_lot::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -403,16 +403,16 @@ pub fn judge_worktrees(items: &mut Vec<Item>, cache: &GitCache, now: i64) {
                 while let Some((p, m, z)) =
                     todo.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
                 {
-                    let hit = cache.0.lock().unwrap().get(p).is_some_and(|c| (c.0, c.1) == (*m, *z) && now - c.3 < FRESH);
+                    let hit = cache.0.lock().get(p).is_some_and(|c| (c.0, c.1) == (*m, *z) && now - c.3 < FRESH);
                     if !hit {
                         let w = git::worktree_admin(p).map(|_| git::inspect(p));
-                        cache.0.lock().unwrap().insert(p.clone(), (*m, *z, w, now));
+                        cache.0.lock().insert(p.clone(), (*m, *z, w, now));
                     }
                 }
             });
         }
     });
-    let c = cache.0.lock().unwrap();
+    let c = cache.0.lock();
     items.retain_mut(|i| {
         if i.kind != Worktree {
             return true;

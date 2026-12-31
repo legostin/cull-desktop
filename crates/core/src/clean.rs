@@ -244,7 +244,8 @@ fn direct(i: &Item, home: &str, forever: bool) -> Result<Option<(String, u64)>, 
 }
 
 /// `sure`: причины, которые человек прочитал и принял, по путям. Стирая навсегда, их не учитываем.
-pub fn clean(items: &[Item], guard: &Guard, forever: bool, sure: &HashMap<String, Vec<String>>, mut step: impl FnMut(usize, &Outcome)) -> Vec<Outcome> {
+/// `step` вызывается сразу после каждого объекта. Если он вернёт false, остальные остаются на месте.
+pub fn clean(items: &[Item], guard: &Guard, forever: bool, sure: &HashMap<String, Vec<String>>, mut step: impl FnMut(usize, &Outcome) -> bool) -> Vec<Outcome> {
     let mut out: Vec<Outcome> = Vec::with_capacity(items.len());
     for (n, i) in items.iter().enumerate() {
         let inside = |o: &&Outcome| {
@@ -278,8 +279,11 @@ pub fn clean(items: &[Item], guard: &Guard, forever: bool, sure: &HashMap<String
                 })
         };
         let o = Outcome::new(&i.path, i.size, done);
-        step(n + 1, &o);
+        let on = step(n + 1, &o);
         out.push(o);
+        if !on {
+            break;
+        }
     }
     out
 }

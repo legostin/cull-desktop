@@ -8,7 +8,7 @@ use safer_core::clean::{self, Outcome};
 use safer_core::junk::{Item, Kind};
 use safer_core::msg::Msg;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use parking_lot::Mutex;
 
 /// Идентификаторы запущенных программ и их имена.
 pub fn running() -> HashMap<String, String> {
@@ -70,10 +70,10 @@ pub fn name_items(s: &App, items: &mut [Item]) {
     // Info.plist читаем заново, только когда приложений стало больше или меньше.
     static NAMES: Mutex<(usize, Option<HashMap<String, String>>)> = Mutex::new((0, None));
     let paths: Vec<String> = {
-        let t = s.engine.tree.read().unwrap();
+        let t = s.engine.tree.read();
         apps::bundles(&t, &s.home).into_iter().map(|i| t.path(i)).collect()
     };
-    let mut names = NAMES.lock().unwrap();
+    let mut names = NAMES.lock();
     if names.1.is_none() || names.0 != paths.len() {
         let read = paths.iter().filter_map(|p| Some((info(p)?.0, shown(p)))).collect();
         *names = (paths.len(), Some(read));
@@ -121,7 +121,7 @@ struct Found {
 }
 
 fn all(s: &App) -> Vec<Found> {
-    let t = s.engine.tree.read().unwrap();
+    let t = s.engine.tree.read();
     let list: Vec<(u32, String, String, String)> = apps::bundles(&t, &s.home)
         .into_iter()
         .filter_map(|i| {
@@ -170,20 +170,26 @@ pub fn uninstall(s: &App, path: &str, also: &[String]) -> Result<Vec<Outcome>, M
         return Err(Msg::new("err.running").with("name", &f.app.name));
     }
     apps::check_app(path, &s.home, f.ino)?;
-    let shield = s.shield();
+    let shield = s.shield()?;
+    let _hand = s.hand(false, true)?;
     // Если само приложение не удалилось, его данные остаются на месте.
     let back = clean::trash(path)?;
     let mut out = vec![Outcome::new(path, f.app.size, Ok(back))];
+    crate::tidy::log(s, "app", &out[0]);
     for p in f.pieces.iter().filter(|p| also.contains(&p.path)) {
+        if s.leaving.load(std::sync::atomic::Ordering::Acquire) {
+            break;
+        }
         // Программа уже закрыта, а её данные человек отметил сам. Защищённые папки не отдаём и здесь.
         let done = shield.place(&p.path, &s.home).map_or(Ok(()), Err)
             .and_then(|_| clean::check_path(&p.path, &s.home))
             .and_then(|_| clean::trash(&p.path));
-        out.push(Outcome::new(&p.path, p.size, done.map_err(Into::into)));
+        let o = Outcome::new(&p.path, p.size, done.map_err(Into::into));
+        crate::tidy::log(s, "app", &o);
+        out.push(o);
     }
     let gone: Vec<String> = out.iter().filter(|o| o.error.is_none()).map(|o| o.path.clone()).collect();
     s.engine.removed(&gone);
-    crate::tidy::log(s, "app", &out);
     Ok(out)
 }
 

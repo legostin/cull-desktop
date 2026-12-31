@@ -4,7 +4,7 @@ use safer_core::gdrive::{self, Drive, Key, Urls};
 use safer_core::msg::Msg;
 use security_framework::passwords as chain;
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
+use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::*};
 use std::time::Duration;
 
@@ -29,7 +29,6 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 fn saved() -> Saved {
     SAVED
         .lock()
-        .unwrap()
         .get_or_insert_with(|| {
             if fake().is_some() {
                 return Saved::default();
@@ -43,7 +42,7 @@ fn save(s: Saved) -> Result<(), Msg> {
     if fake().is_none() {
         chain::set_generic_password(SERVICE, "google", &serde_json::to_vec(&s).map_err(Msg::os)?).map_err(Msg::os)?;
     }
-    *SAVED.lock().unwrap() = Some(s);
+    *SAVED.lock() = Some(s);
     Ok(())
 }
 
@@ -149,7 +148,7 @@ mod tests {
     fn keychain_keeps_the_sign_in() {
         let key = Key { id: "x".into(), secret: "s".into() };
         save(Saved { key: Some(key.clone()), refresh: Some("r".into()), account: "a@example.com".into() }).unwrap();
-        *SAVED.lock().unwrap() = None;
+        *SAVED.lock() = None;
         let s = saved();
         assert_eq!((s.key, s.refresh.as_deref(), s.account.as_str()), (Some(key), Some("r"), "a@example.com"));
         chain::delete_generic_password(SERVICE, "google").unwrap();

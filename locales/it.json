@@ -601,5 +601,8 @@
  "why.vm": "Contiene un intero sistema con i suoi file. Eliminala nel programma che la esegue",
  "clean.direct_ollama": "I modelli Ollama si eliminano subito, senza passare dal Cestino",
  "err.ollama": "Impossibile leggere l'elenco dei modelli Ollama",
- "cloud.wake": "Riprendo dopo il riavvio"
+ "cloud.wake": "Riprendo dopo il riavvio",
+ "shield.lost": "Impossibile leggere l’elenco delle cartelle protette, quindi ora non viene eliminato nulla. Controllalo nelle impostazioni",
+ "shield.anew": "Salva di nuovo l’elenco",
+ "err.internal": "Errore interno. L’app continua a funzionare, la causa è nel registro degli errori"
 }

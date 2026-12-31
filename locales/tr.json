@@ -601,5 +601,8 @@
  "why.vm": "İçinde dosyalarıyla bütün bir sistem var. Onu çalıştıran programda silin",
  "clean.direct_ollama": "Ollama modelleri Çöp Sepeti'ne gitmeden hemen silinir",
  "err.ollama": "Ollama model listesi okunamadı",
- "cloud.wake": "Yeniden başlatmadan sonra sürüyor"
+ "cloud.wake": "Yeniden başlatmadan sonra sürüyor",
+ "shield.lost": "Korunan klasörlerin listesi okunamadı, bu yüzden şu anda hiçbir şey silinmiyor. Listeyi ayarlardan kontrol edin",
+ "shield.anew": "Listeyi yeniden kaydet",
+ "err.internal": "İç hata. Uygulama çalışmaya devam ediyor, nedeni hata günlüğüne yazıldı"
 }

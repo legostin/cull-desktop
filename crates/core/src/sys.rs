@@ -55,6 +55,7 @@ unsafe extern "C" {
         fsid: *const libc::fsid_t,
         id: u64,
     ) -> libc::ssize_t;
+    fn getiopolicy_np(iotype: libc::c_int, scope: libc::c_int) -> libc::c_int;
     fn setiopolicy_np(iotype: libc::c_int, scope: libc::c_int, policy: libc::c_int) -> libc::c_int;
 }
 
@@ -210,12 +211,42 @@ pub fn never_download_cloud_files() {
     unsafe { setiopolicy_np(3, 0, 1) };
 }
 
-/// Фоновая работа уступает диск остальным программам. Обычный режим нужен, только пока человек ждёт скан.
+const DISK: libc::c_int = 0;
+const PROCESS: libc::c_int = 0;
+const UTILITY: libc::c_int = 4;
+
+/// Сколько дел сейчас ждёт человек и уступает ли программа диск, когда таких дел нет.
+static HURRY: std::sync::Mutex<(usize, bool)> = std::sync::Mutex::new((0, false));
+
+fn pace(f: impl FnOnce(&mut (usize, bool))) {
+    let mut h = HURRY.lock().unwrap_or_else(|e| e.into_inner());
+    f(&mut h);
+    unsafe { setiopolicy_np(DISK, PROCESS, if h.0 == 0 && h.1 { UTILITY } else { 0 }) };
+}
+
+/// Фоновая работа уступает диск остальным программам.
 pub fn yield_disk(on: bool) {
-    const DISK: libc::c_int = 0;
-    const PROCESS: libc::c_int = 0;
-    const UTILITY: libc::c_int = 4;
-    unsafe { setiopolicy_np(DISK, PROCESS, if on { UTILITY } else { 0 }) };
+    pace(|h| h.1 = on);
+}
+
+/// Человек сам запустил это и ждёт: пока жив хотя бы один такой знак, диск работает на полной скорости.
+pub struct Hurry(());
+impl Hurry {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Hurry {
+        pace(|h| h.0 += 1);
+        Hurry(())
+    }
+}
+impl Drop for Hurry {
+    fn drop(&mut self) {
+        pace(|h| h.0 -= 1);
+    }
+}
+
+/// Уступает ли диск вся программа прямо сейчас.
+pub fn yielding() -> bool {
+    unsafe { getiopolicy_np(DISK, PROCESS) == UTILITY }
 }
 
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]

@@ -601,5 +601,8 @@
  "why.vm": "Contém um sistema inteiro com seus arquivos. Apague no programa que a executa",
  "clean.direct_ollama": "Modelos do Ollama são apagados na hora, sem passar pelo Lixo",
  "err.ollama": "Não foi possível ler a lista de modelos do Ollama",
- "cloud.wake": "Continuando após reiniciar"
+ "cloud.wake": "Continuando após reiniciar",
+ "shield.lost": "Não foi possível ler a lista de pastas protegidas, por isso nada está sendo apagado agora. Confira a lista nos ajustes",
+ "shield.anew": "Salvar a lista de novo",
+ "err.internal": "Erro interno. O app continua funcionando, e a causa está no registro de erros"
 }

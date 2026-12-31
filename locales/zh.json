@@ -601,5 +601,8 @@
  "why.vm": "其中包含整个系统及其文件。请在运行它的程序中删除",
  "clean.direct_ollama": "Ollama 模型会立即删除，不经过废纸篓",
  "err.ollama": "无法读取 Ollama 模型列表",
- "cloud.wake": "重启后继续"
+ "cloud.wake": "重启后继续",
+ "shield.lost": "无法读取受保护文件夹列表，因此目前不会删除任何内容。请在设置中检查",
+ "shield.anew": "重新保存列表",
+ "err.internal": "内部错误。应用会继续运行，原因已写入错误日志"
 }

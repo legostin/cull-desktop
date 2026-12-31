@@ -7,7 +7,7 @@ use crate::tree::*;
 use serde::Serialize;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use parking_lot::Mutex;
 
 /// Папка, которую создаём в облаке.
 pub const FOLDER: &str = crate::NAME;
@@ -283,19 +283,19 @@ static TAKEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 struct Claim(PathBuf);
 impl Claim {
     fn new(dir: &Path, name: &str) -> Claim {
-        let mut taken = TAKEN.lock().unwrap();
+        let mut taken = TAKEN.lock();
         let p = vacant(dir, name, &taken);
         taken.push(p.clone());
         Claim(p)
     }
     fn exact(p: &Path) -> Claim {
-        TAKEN.lock().unwrap().push(p.to_path_buf());
+        TAKEN.lock().push(p.to_path_buf());
         Claim(p.to_path_buf())
     }
 }
 impl Drop for Claim {
     fn drop(&mut self) {
-        TAKEN.lock().unwrap().retain(|p| *p != self.0);
+        TAKEN.lock().retain(|p| *p != self.0);
     }
 }
 

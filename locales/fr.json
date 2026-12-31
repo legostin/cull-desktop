@@ -601,5 +601,8 @@
  "why.vm": "Elle contient un système entier avec ses fichiers. Supprimez-la dans le programme qui la lance",
  "clean.direct_ollama": "Les modèles Ollama sont supprimés aussitôt, sans passer par la Corbeille",
  "err.ollama": "Impossible de lire la liste des modèles Ollama",
- "cloud.wake": "Reprise après le redémarrage"
+ "cloud.wake": "Reprise après le redémarrage",
+ "shield.lost": "Impossible de lire la liste des dossiers protégés : rien n’est supprimé pour l’instant. Vérifiez-la dans les réglages",
+ "shield.anew": "Enregistrer à nouveau la liste",
+ "err.internal": "Erreur interne. L’app continue de fonctionner, la cause est notée dans le journal des erreurs"
 }

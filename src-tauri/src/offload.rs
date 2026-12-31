@@ -9,12 +9,14 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex};
+use parking_lot::Mutex;
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use safer_core::cloud::{self, Copy, Moved, Place, Plan, Progress, Sent};
 use safer_core::guard::{inside, Guard, How};
 use safer_core::msg::Msg;
 use safer_core::pack::{self, Away};
+use safer_core::sys;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
 use std::time::Duration;
@@ -53,17 +55,17 @@ pub struct View {
 
 impl Job {
     fn view(&self) -> View {
-        let now = self.now.lock().unwrap();
+        let now = self.now.lock();
         View { id: self.id, path: self.path.clone(), back: self.back, now: now.0.clone(), end: now.1.clone() }
     }
     fn stopped(&self) -> bool {
         self.stop.load(Acquire)
     }
     fn on(&self) -> bool {
-        self.now.lock().unwrap().1.is_none()
+        self.now.lock().1.is_none()
     }
     fn step(&self, app: &AppHandle, p: &Progress) {
-        self.now.lock().unwrap().0 = p.clone();
+        self.now.lock().0 = p.clone();
         let _ = app.emit("offload", self.view());
     }
 }
@@ -101,9 +103,9 @@ static KEPT: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
 
 /// Меняет список начатых выгрузок и сразу записывает его.
 fn keep(s: &App, f: impl FnOnce(&mut Vec<Kept>)) {
-    let mut v = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut v = KEPT.lock();
     f(&mut v);
-    let _ = s.history.lock().unwrap().set("uploads", &serde_json::to_string(&*v).unwrap_or_default());
+    let _ = s.history.lock().set("uploads", &serde_json::to_string(&*v).unwrap_or_default());
 }
 fn note(s: &App, key: &str, f: impl FnOnce(&mut Kept)) {
     keep(s, |v| {
@@ -119,7 +121,7 @@ impl Turn {
     fn wait(job: &Job, mut step: impl FnMut()) -> Result<Turn, Msg> {
         loop {
             {
-                let mut n = PACKING.lock().unwrap();
+                let mut n = PACKING.lock();
                 if *n < PACKERS {
                     *n += 1;
                     return Ok(Turn);
@@ -135,7 +137,7 @@ impl Turn {
 }
 impl Drop for Turn {
     fn drop(&mut self) {
-        *PACKING.lock().unwrap() -= 1;
+        *PACKING.lock() -= 1;
     }
 }
 
@@ -158,14 +160,14 @@ impl Live {
                 let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
                 let on = RcBlock::new(move |g: std::ptr::NonNull<NSProgress>| {
                     if let Some(g) = Retained::retain(g.as_ptr()) {
-                        seen.lock().unwrap().push((path.clone(), g));
+                        seen.lock().push((path.clone(), g));
                     }
                     std::ptr::null_mut()
                 });
                 NSProgress::addSubscriberForFileURL_withPublishingHandler(&url, RcBlock::as_ptr(&on));
             });
         }
-        let seen = self.seen.lock().unwrap();
+        let seen = self.seen.lock();
         seen.iter().rev().find(|x| x.0 == p).map_or(0.0, |x| x.1.fractionCompleted().clamp(0.0, 1.0))
     }
 }
@@ -199,22 +201,22 @@ pub fn places(s: &App) -> Vec<Place> {
 }
 
 pub fn busy() -> bool {
-    JOBS.lock().unwrap().iter().any(|j| j.on())
+    JOBS.lock().iter().any(|j| j.on())
 }
 
 pub fn list() -> Vec<View> {
-    JOBS.lock().unwrap().iter().map(|j| j.view()).collect()
+    JOBS.lock().iter().map(|j| j.view()).collect()
 }
 
 pub fn stop(id: u32) {
-    if let Some(j) = JOBS.lock().unwrap().iter().find(|j| j.id == id) {
+    if let Some(j) = JOBS.lock().iter().find(|j| j.id == id) {
         j.stop.store(true, Release);
     }
 }
 
 /// Человек прочитал итог и убрал его.
 pub fn dismiss(id: u32) {
-    JOBS.lock().unwrap().retain(|j| j.id != id || j.on());
+    JOBS.lock().retain(|j| j.id != id || j.on());
 }
 
 fn start(path: &str, back: bool) -> Result<Arc<Job>, Msg> {
@@ -222,7 +224,7 @@ fn start(path: &str, back: bool) -> Result<Arc<Job>, Msg> {
 }
 /// `key`: имя записи, если выгрузка продолжается после перезапуска.
 fn begin(path: &str, back: bool, key: Option<&str>) -> Result<Arc<Job>, Msg> {
-    let mut jobs = JOBS.lock().unwrap();
+    let mut jobs = JOBS.lock();
     // Папка и то, что внутри неё, не могут уезжать порознь.
     if jobs.iter().any(|j| j.on() && (inside(path, &j.path) || inside(&j.path, path))) {
         return Err("cloud.busy".into());
@@ -240,12 +242,12 @@ fn begin(path: &str, back: bool, key: Option<&str>) -> Result<Arc<Job>, Msg> {
 
 /// Ведёт работу до конца. Итог остаётся в списке, даже если внутри случилась паника.
 fn follow(app: &AppHandle, job: &Job, f: impl FnOnce() -> Result<bool, Msg>) {
-    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err(Msg::os("panic")));
+    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("err.internal".into()));
     let end = match out {
         Ok(released) => End { error: None, released },
         Err(e) => End { error: Some(e), released: false },
     };
-    job.now.lock().unwrap_or_else(|e| e.into_inner()).1 = Some(end);
+    job.now.lock().1 = Some(end);
     let _ = app.emit("offload", job.view());
 }
 
@@ -284,7 +286,7 @@ pub fn resume(app: &AppHandle, s: &Arc<App>) {
             let _ = clean::erase(&e.path().to_string_lossy());
         }
     }
-    *KEPT.lock().unwrap() = old.clone();
+    *KEPT.lock() = old.clone();
     for k in old {
         // Архив лежит в папке с прежним именем, поэтому имя записи сохраняем.
         let Ok(job) = begin(&k.path, false, Some(&k.key)) else {
@@ -320,13 +322,13 @@ impl Drop for Room {
 
 fn source(s: &App, path: &str) -> Result<(u64, u64, Plan), Msg> {
     // Фото и базы увозить можно: их копия будет в облаке. Ключам и папкам человека там не место.
-    let shield = safer_core::guard::Shield { photos: false, bases: false, ..s.shield() };
+    let shield = safer_core::guard::Shield { photos: false, bases: false, ..s.shield()? };
     let name = path.rsplit('/').next().unwrap_or(path);
     if let Some(m) = shield.place(path, &s.home).or_else(|| shield.name(name).map(|c| Msg::new(c).with("name", name))) {
         return Err(m);
     }
     let (ino, size, mut plan) = {
-        let t = s.engine.tree.read().unwrap();
+        let t = s.engine.tree.read();
         let plan = cloud::check_source(&t, path, &s.home)?;
         let n = &t.nodes[plan.id as usize];
         (n.ino, n.size, plan)
@@ -397,6 +399,7 @@ fn go(app: &AppHandle, s: &App, job: &Job, k: &Kept, sending: &Cell<bool>) -> Re
     if packed {
         room = Room::new(s, job);
         let turn = Turn::wait(job, || step(&steps("queue", 0, 0)))?;
+        let hurry = sys::Hurry::new();
         if k.pack.is_some() {
             step(&steps("check", 0, 0));
         }
@@ -420,6 +423,7 @@ fn go(app: &AppHandle, s: &App, job: &Job, k: &Kept, sending: &Cell<bool>) -> Re
         };
         note(s, &job.key, |k| k.pack = Some(Ready { sum: p.sum.clone(), len: p.len, plain: p.plain, mark: before.mark() }));
         drop(turn);
+        drop(hurry);
         if place.free.is_some_and(|f| f < p.len) {
             return Err("cloud.no_room".into());
         }
@@ -443,11 +447,12 @@ fn go(app: &AppHandle, s: &App, job: &Job, k: &Kept, sending: &Cell<bool>) -> Re
         return Err("cloud.kept_changed".into());
     }
     clean::same_object(path, ino)?;
+    let _hand = s.hand(false, true)?;
     let back = clean::trash(path)?;
-    tidy::log(s, "cloud", &[Outcome::new(path, size, Ok(back))]);
+    tidy::log(s, "cloud", &Outcome::new(path, size, Ok(back)));
     if let Some((_, p)) = parcel {
         let away = Away { place: place.id.clone(), at: m.to.clone(), id: m.id.clone(), sum: p.sum, plain: p.plain };
-        let _ = s.history.lock().unwrap().set_away(path, &away);
+        let _ = s.history.lock().set_away(path, &away);
     }
     s.engine.removed(&[path.to_string()]);
     m.released = m.released || cloud::release_all(&m.to);
@@ -480,7 +485,7 @@ fn through_folder(app: &AppHandle, s: &App, job: &Job, old: Option<Copy>, path: 
 
 /// Возвращает выгруженное из архива в облаке на прежнее место. Архив в облаке остаётся.
 pub fn bring_back(app: &AppHandle, s: &App, id: i64) -> Result<(), Msg> {
-    let list = s.history.lock().unwrap().removed(i64::MAX).map_err(Msg::os)?;
+    let list = s.history.lock().removed(i64::MAX).map_err(Msg::os)?;
     let r = list.into_iter().find(|r| r.id == id && r.restored.is_none()).ok_or(Msg::new("journal.gone"))?;
     let away = r.away.ok_or(Msg::new("journal.gone"))?;
     let job = start(&r.path, true)?;
@@ -521,6 +526,7 @@ pub fn bring_back(app: &AppHandle, s: &App, id: i64) -> Result<(), Msg> {
             }
             file
         };
+        let _hurry = sys::Hurry::new();
         let mut said = std::time::Instant::now();
         pack::unpack(&file, to, &away, &stop, |stage, sent, total| {
             if stage == "unpack" || said.elapsed() > Duration::from_millis(100) {
@@ -532,7 +538,7 @@ pub fn bring_back(app: &AppHandle, s: &App, id: i64) -> Result<(), Msg> {
             // Скачивали только ради возврата: место снова освобождаем, архив остаётся в облаке.
             cloud::release(&file);
         }
-        s.history.lock().unwrap().set_restored(id, safer_core::now()).map_err(Msg::os)?;
+        s.history.lock().set_restored(id, safer_core::now()).map_err(Msg::os)?;
         Ok(false)
     });
     Ok(())

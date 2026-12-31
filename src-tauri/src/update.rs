@@ -5,7 +5,7 @@ use crate::{i18n, notify, offload};
 use safer_core::msg::Msg;
 use safer_core::now;
 use serde::Serialize;
-use std::sync::Mutex;
+use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::*};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -20,7 +20,7 @@ pub struct Version {
     notes: Option<String>,
 }
 pub fn version(app: &AppHandle) -> Version {
-    let f = FOUND.lock().unwrap();
+    let f = FOUND.lock();
     Version {
         now: app.package_info().version.to_string(),
         new: f.as_ref().map(|u| u.version.clone()),
@@ -34,7 +34,7 @@ pub async fn check(app: &AppHandle) -> Result<(), Msg> {
         b = b.endpoints(vec![u.parse().map_err(Msg::os)?]).map_err(Msg::os)?;
     }
     let found = b.build().map_err(Msg::os)?.check().await.map_err(|_| "update.offline")?;
-    *FOUND.lock().unwrap() = found;
+    *FOUND.lock() = found;
     Ok(())
 }
 
@@ -53,21 +53,21 @@ pub fn look(app: &AppHandle, s: &App, launch: bool) {
     if !ok {
         return;
     }
-    let _ = s.history.lock().unwrap().set("update_last", &now().to_string());
+    let _ = s.history.lock().set("update_last", &now().to_string());
     let v = version(app);
     let Some(new) = v.new else { return };
     let _ = app.emit("changed", ());
     if new != s.setting("update_told", "") {
-        let _ = s.history.lock().unwrap().set("update_told", &new);
+        let _ = s.history.lock().set("update_told", &new);
         notify::show("update", &i18n::t("update.found", &[("version", &new)]), &i18n::t("update.found_body", &[]));
     }
 }
 
 /// Скачивает, проверяет подпись, заменяет приложение и запускает новую версию.
 pub async fn install(app: &AppHandle, s: &App) -> Result<(), Msg> {
-    let u = FOUND.lock().unwrap().clone().ok_or(Msg::new("update.none"))?;
+    let u = FOUND.lock().clone().ok_or(Msg::new("update.none"))?;
     // Замена посреди удаления или выгрузки оборвала бы их.
-    if s.cleaning.load(Acquire) || offload::busy() || BUSY.swap(true, AcqRel) {
+    if s.hands.load(Acquire) > 0 || offload::busy() || BUSY.swap(true, AcqRel) {
         return Err("err.busy".into());
     }
     let mut got = 0u64;

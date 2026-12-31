@@ -144,6 +144,7 @@ async function start() {
   });
 }
 const log = (text: string) => void call("ui_log", { text }).catch(() => {});
-window.addEventListener("error", (e) => log(`${e.message} ${e.filename}:${e.lineno}`));
+// Про ResizeObserver браузер предупреждает и тогда, когда всё в порядке.
+window.addEventListener("error", (e) => !e.message.startsWith("ResizeObserver") && log(`${e.message} ${e.filename}:${e.lineno}`));
 window.addEventListener("unhandledrejection", (e) => log(say(e.reason)));
 start().then(() => log(`готово: ${document.querySelectorAll("main *").length}`)).catch((e) => app.append(h("p", null, say(e))));

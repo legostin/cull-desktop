@@ -158,6 +158,42 @@ fn free(dir: &Path) -> u64 {
     crate::sys::disk_space(&dir.to_string_lossy()).map_or(u64::MAX, |d| d.free)
 }
 
+/// Сжимает поток по кускам на нескольких ядрах. Куски идут друг за другом, и вместе это обычный gzip:
+/// его открывают и системный tar, и прежние версии программы. `step` получает размер каждого куска до сжатия.
+/// Возвращает контрольную сумму и длину того, что записано.
+fn squeeze(mut from: impl Read, mut to: impl Write, mut step: impl FnMut(u64) -> Result<(), Msg>) -> Result<(String, u64), Msg> {
+    let (mut sums, mut len) = (hash::Sums::new(), 0);
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8);
+    let zip = |b: &[u8]| -> std::io::Result<Vec<u8>> {
+        let mut z = flate2::write::GzEncoder::new(Vec::with_capacity(b.len() / 2), flate2::Compression::new(1));
+        z.write_all(b)?;
+        z.finish()
+    };
+    let mut first = true;
+    std::thread::scope(|s| -> Result<(), Msg> {
+        let mut busy = std::collections::VecDeque::new();
+        let mut end = false;
+        loop {
+            while !end && busy.len() < threads {
+                let mut b = Vec::with_capacity(4 * BUF);
+                (&mut from).take(4 * BUF as u64).read_to_end(&mut b).map_err(Msg::os)?;
+                end = b.len() < 4 * BUF;
+                if !b.is_empty() || first {
+                    first = false;
+                    busy.push_back((b.len() as u64, s.spawn(move || zip(&b))));
+                }
+            }
+            let Some((n, job)) = busy.pop_front() else { return Ok(()) };
+            let z = job.join().map_err(|_| "cloud.pack_bad")?.map_err(Msg::os)?;
+            to.write_all(&z).map_err(Msg::os)?;
+            sums.add(&z);
+            len += z.len() as u64;
+            step(n)?;
+        }
+    })?;
+    Ok((hash::hex(&sums.end().0), len))
+}
+
 /// Собирает архив в `dir` и проверяет его. `step` получает название этапа, сколько байт пройдено и сколько всего.
 pub fn pack(src: &Path, look: &Look, dir: &Path, cancelled: &dyn Fn() -> bool, mut step: impl FnMut(&'static str, u64, u64)) -> Result<Packed, Msg> {
     let name = src.file_name().ok_or("err.path")?;
@@ -182,21 +218,15 @@ pub fn pack(src: &Path, look: &Look, dir: &Path, cancelled: &dyn Fn() -> bool, m
         let mut tar = Kid::run(Command::new("/usr/bin/tar").args(["--no-read-sparse", "--format", "pax", "-c", "-n", "--null"])
             .arg(if plain { "--no-mac-metadata" } else { "--mac-metadata" }).args(["-f", "-", "-C"]).arg(parent).args(["-T", "-"])
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()))?;
-        let mut gzip = Kid::run(Command::new("/usr/bin/gzip").args(["-1", "-n", "-c"]).stdin(Stdio::piped()).stdout(out).stderr(Stdio::null()))?;
         let mut names = tar.0.stdin.take().ok_or("err.path")?;
         let feed = std::thread::spawn(move || names.write_all(&list));
-        let (mut from, mut to) = (tar.0.stdout.take().ok_or("err.path")?, gzip.0.stdin.take().ok_or("err.path")?);
-        let (mut buf, mut done, mut asked) = (vec![0; BUF], 0u64, 0u64);
-        loop {
+        let from = tar.0.stdout.take().ok_or("err.path")?;
+        let (mut done, mut asked) = (0u64, 0u64);
+        let (sum, len) = squeeze(from, out, |n| {
             if cancelled() {
                 return Err(Msg::new("cloud.cancelled"));
             }
-            let n = from.read(&mut buf).map_err(Msg::os)?;
-            if n == 0 {
-                break;
-            }
-            to.write_all(&buf[..n]).map_err(Msg::os)?;
-            done += n as u64;
+            done += n;
             if done - asked > 64 * BUF as u64 || asked == 0 {
                 asked = done;
                 if free(dir) < SPARE {
@@ -204,13 +234,14 @@ pub fn pack(src: &Path, look: &Look, dir: &Path, cancelled: &dyn Fn() -> bool, m
                 }
             }
             step("pack", done.min(total), total);
-        }
-        drop(to);
+            Ok(())
+        })?;
         let _ = feed.join();
         tar.end()?;
-        gzip.end()?;
         verify(&file, src, look, plain, cancelled, |n| step("check", n, total))?;
-        let (sum, len) = sum(&file, cancelled)?;
+        if file.metadata().map_err(Msg::os)?.len() != len {
+            return Err("cloud.pack_bad".into());
+        }
         Ok(Packed { file: file.clone(), len, sum, plain })
     })();
     if result.is_err() {

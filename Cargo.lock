@@ -668,6 +668,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-quick-look-thumbnailing",
  "objc2-user-notifications",
+ "parking_lot",
  "plist",
  "safer-core",
  "security-framework",
@@ -3082,8 +3083,10 @@ name = "safer-core"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "flate2",
  "libc",
  "objc2-foundation",
+ "parking_lot",
  "rusqlite",
  "serde",
  "serde_json",

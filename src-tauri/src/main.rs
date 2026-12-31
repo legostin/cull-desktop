@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod access;
 mod commands;
+mod fault;
 mod google;
 mod helper;
 mod i18n;
@@ -49,7 +50,7 @@ pub fn open_window(app: &AppHandle, page: &str) {
             Ok(w) => {
                 let _ = w.set_focus();
             }
-            Err(e) => eprintln!("окно не открылось: {e}"),
+            Err(e) => fault::note(&format!("окно не открылось: {e}")),
         }
     });
 }
@@ -159,10 +160,12 @@ fn main() {
             commands::ui_log,
         ])
         .setup(|app| {
-            let data = match std::env::var("SPACE_SAFER_DATA") {
+            let data: std::path::PathBuf = match std::env::var("SPACE_SAFER_DATA") {
                 Ok(d) => d.into(),
                 Err(_) => app.path().app_data_dir()?,
             };
+            std::fs::create_dir_all(&data)?;
+            fault::setup(&data);
             let s: Shared = Arc::new(App::new(data)?);
             i18n::choose(&s.setting("lang", "auto"));
             commands::theme(app.handle(), &s.setting("theme", "auto"));
@@ -183,7 +186,7 @@ fn main() {
             }
             // Автозапуск помнит прежнее место программы: после переноса записываем новое.
             if s.setting("moved", "0") == "1" {
-                let _ = s.history.lock().unwrap().set("moved", "0");
+                let _ = s.history.lock().set("moved", "0");
                 let a = h.autolaunch();
                 if a.is_enabled().unwrap_or(false) {
                     let _ = a.enable();
@@ -207,6 +210,7 @@ fn main() {
         .expect("запуск программы")
         .run(|app, e| match e {
             RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+            RunEvent::Exit => app.state::<Shared>().leave(),
             RunEvent::Reopen { .. } => open_window(app, "home"),
             _ => {}
         });

@@ -67,7 +67,15 @@ The built app is `target/release/bundle/macos/Cull Desktop.app`, the disk image 
 
 - A full scan is needed once, then once a week, and whenever the system loses track of changes.
 - While the window is closed, changes collect in memory and changed folders are read every 10 minutes.
+- Work a person starts (a scan, cleanup, duplicate search, packing) runs at full disk priority through `sys::Hurry`. Everything else gives way to other apps.
+- A snapshot older than a week is shown at once and replaced when the new scan is ready.
 - The tree snapshot (about 90 MB) is written at most once a day. History measurements take a few kilobytes every 10 minutes.
+
+## When something goes wrong
+
+A panic stops only the thread it happened in. Its place and message go to `errors.log` next to the settings, on this Mac only. If it hit the disk tree halfway, a full scan follows. Shared state uses `parking_lot` locks, which do not stay poisoned.
+
+Each removed item is written to the cleaning log right away. Quitting waits for the current item. If the list of protected folders cannot be read, nothing is deleted.
 
 ## Name
 

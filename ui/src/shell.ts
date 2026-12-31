@@ -13,7 +13,7 @@ export type Auto = { on: boolean; days: number; free_gb: number };
 /** Сколько дней без изменений должно пройти: общий срок и свои для отдельных видов. */
 export type Age = { all: number; kinds: Record<string, number> };
 export type Shield = { keys: boolean; photos: boolean; bases: boolean; own: string[] };
-export type Settings = { lang: string; lang_now: string; theme: string; notify: boolean; tray_title: boolean; rule: Rule; quiet: { path: string; until: number }[]; shield: Shield; low_gb: number; auto: Auto; age: Age; update: boolean; login: boolean };
+export type Settings = { lang: string; lang_now: string; theme: string; notify: boolean; tray_title: boolean; rule: Rule; quiet: { path: string; until: number }[]; shield: Shield; shield_lost: boolean; low_gb: number; auto: Auto; age: Age; update: boolean; login: boolean };
 export type Outcome = { path: string; size: number; error: Msg | null; soft: Msg[] };
 export type Page = { refresh: () => unknown; close?: () => void };
 

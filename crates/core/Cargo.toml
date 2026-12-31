@@ -12,6 +12,8 @@ objc2-foundation = "0.3"
 serde_json = "1"
 unicode-normalization = "0.1"
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
+parking_lot = "0.12"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 tar = { version = "0.4.47", default-features = false }
 
 [dev-dependencies]

@@ -601,5 +601,8 @@
  "why.vm": "Contiene un sistema entero con sus archivos. Elimínala en el programa que la ejecuta",
  "clean.direct_ollama": "Los modelos de Ollama se eliminan al momento, sin pasar por la Papelera",
  "err.ollama": "No se pudo leer la lista de modelos de Ollama",
- "cloud.wake": "Continuando tras el reinicio"
+ "cloud.wake": "Continuando tras el reinicio",
+ "shield.lost": "No se pudo leer la lista de carpetas protegidas, así que ahora no se elimina nada. Revísala en Ajustes",
+ "shield.anew": "Guardar la lista de nuevo",
+ "err.internal": "Error interno. La app sigue funcionando y la causa está en el registro de errores"
 }

@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, VecDeque};
 use safer_core::age::Age;
 use safer_core::agents::{self, Agent};
 use safer_core::dupes::Group;
-use safer_core::engine::Engine;
+use safer_core::engine::{Engine, Kept};
+use safer_core::msg::Msg;
 use safer_core::grow::{self, Growth};
 use safer_core::guard::{Guard, Shield};
 use safer_core::history::History;
@@ -15,8 +16,9 @@ use safer_core::{capture, docker, ollama, simulators};
 use safer_core::{now, sys};
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::*};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering::*};
+use parking_lot::Mutex;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -46,6 +48,9 @@ pub struct App {
     pub recent: Mutex<VecDeque<(i64, Dirs)>>,
     pub full_access: AtomicBool,
     pub cleaning: AtomicBool,
+    /// Сколько удалений идёт прямо сейчас и пора ли им остановиться: программа закрывается.
+    pub hands: AtomicUsize,
+    pub leaving: AtomicBool,
     pub reclaim: AtomicU64,
     /// Последний поиск дубликатов.
     pub dupes: Mutex<Vec<Group>>,
@@ -66,6 +71,22 @@ pub struct Changes {
     shrunk: Vec<Growth>,
 }
 pub type Shared = Arc<App>;
+
+/// Идёт удаление, которое ждёт человек. Пока знак жив, диск работает на полной скорости,
+/// а выход из программы ждёт конца текущего объекта.
+pub struct Hand<'a> {
+    app: &'a App,
+    alone: bool,
+    _hurry: Option<sys::Hurry>,
+}
+impl Drop for Hand<'_> {
+    fn drop(&mut self) {
+        if self.alone {
+            self.app.cleaning.store(false, Release);
+        }
+        self.app.hands.fetch_sub(1, AcqRel);
+    }
+}
 
 const DAY: i64 = 86_400;
 /// Замер раз в 10 минут; в отладочной сборке период можно сократить для проверки.
@@ -96,6 +117,8 @@ impl App {
             recent: Default::default(),
             full_access: AtomicBool::new(full),
             cleaning: AtomicBool::new(false),
+            hands: AtomicUsize::new(0),
+            leaving: AtomicBool::new(false),
             reclaim: AtomicU64::new(0),
             dupes: Default::default(),
             dupes_stop: AtomicBool::new(false),
@@ -106,15 +129,14 @@ impl App {
     }
 
     pub fn setting(&self, key: &str, default: &str) -> String {
-        self.history.lock().unwrap().get(key).ok().flatten().unwrap_or_else(|| default.into())
+        self.history.lock().get(key).ok().flatten().unwrap_or_else(|| default.into())
     }
     pub fn json<T: serde::de::DeserializeOwned + Default>(&self, key: &str) -> T {
         serde_json::from_str(&self.setting(key, "")).unwrap_or_default()
     }
-    pub fn store(&self, key: &str, v: &impl Serialize) -> Result<(), safer_core::msg::Msg> {
-        use safer_core::msg::Msg;
+    pub fn store(&self, key: &str, v: &impl Serialize) -> Result<(), Msg> {
         let v = serde_json::to_string(v).map_err(Msg::os)?;
-        self.history.lock().unwrap().set(key, &v).map_err(Msg::os)
+        self.history.lock().set(key, &v).map_err(Msg::os)
     }
     pub fn rule(&self) -> Rule {
         self.json::<Rule>("rule").tidy()
@@ -129,12 +151,35 @@ impl App {
         v
     }
 
-    pub fn shield(&self) -> Shield {
-        self.json::<Shield>("shield").tidy()
+    /// Что защищено. Если список не прочитался, это ошибка, а не пустой список: удалять тогда нельзя ничего.
+    pub fn shield(&self) -> Result<Shield, Msg> {
+        match self.history.lock().get("shield") {
+            Ok(None) => Ok(Shield::default()),
+            Ok(Some(v)) => serde_json::from_str::<Shield>(&v).map(Shield::tidy).map_err(|_| "shield.lost".into()),
+            Err(_) => Err("shield.lost".into()),
+        }
     }
     /// Проверка перед удалением: с защитой, какой её задал человек прямо сейчас.
-    pub fn guard(&self) -> Guard {
-        Guard::new(&self.home, self.shield())
+    pub fn guard(&self) -> Result<Guard, Msg> {
+        Ok(Guard::new(&self.home, self.shield()?))
+    }
+
+    /// Начинает удаление. `alone`: пока оно идёт, вторую очистку не начинаем. `front`: его ждёт человек.
+    pub fn hand(&self, alone: bool, front: bool) -> Result<Hand<'_>, Msg> {
+        self.hands.fetch_add(1, AcqRel);
+        if self.leaving.load(Acquire) || (alone && self.cleaning.swap(true, AcqRel)) {
+            self.hands.fetch_sub(1, AcqRel);
+            return Err("err.busy".into());
+        }
+        Ok(Hand { app: self, alone, _hurry: front.then(sys::Hurry::new) })
+    }
+    /// Программа закрывается: удаление останавливается на границе объекта, и запись о нём успевает попасть в журнал.
+    pub fn leave(&self) {
+        self.leaving.store(true, Release);
+        let since = Instant::now();
+        while self.hands.load(Acquire) > 0 && since.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     pub fn age(&self) -> Age {
@@ -142,7 +187,7 @@ impl App {
     }
     /// То, что лежит внутри Docker и симуляторов. Спрашивать их долго, поэтому ответ помним две минуты.
     pub fn direct(&self) -> Vec<Item> {
-        let mut d = self.direct.lock().unwrap();
+        let mut d = self.direct.lock();
         if now() - d.0 > 120 {
             let v = std::thread::scope(|s| {
                 let sim = s.spawn(simulators::find);
@@ -180,7 +225,7 @@ impl App {
     /// Занятое место, которого нет в дереве: другие тома macOS и то, что нам не показали.
     pub fn outside(&self) -> Vec<(&'static str, u64)> {
         let root = &self.engine.root;
-        let seen = self.engine.tree.read().unwrap().nodes.first().map_or(0, |n| n.size);
+        let seen = self.engine.tree.read().nodes.first().map_or(0, |n| n.size);
         match sys::volume_used(root) {
             Some(data) if root == safer_core::tree::DATA_VOLUME && seen > 0 => vec![
                 ("system", self.disk().used.saturating_sub(data)),
@@ -195,18 +240,18 @@ impl App {
     pub fn find_junk(&self, fresh: i64) -> Vec<Item> {
         let epoch = self.engine.epoch.load(Acquire);
         let ready = {
-            let j = self.junk.lock().unwrap();
+            let j = self.junk.lock();
             (j.0 == epoch || (j.0 != u64::MAX && now() - j.2 < fresh)).then(|| j.1.clone())
         };
         let mut v = ready.unwrap_or_else(|| {
-            let mut v = junk::find(&self.engine.tree.read().unwrap(), &self.home, now());
+            let mut v = junk::find(&self.engine.tree.read(), &self.home, now());
             junk::judge_worktrees(&mut v, &self.git, now());
             let closed = self.engine.skipped();
             let dirs: Vec<String> = programs::capture_dirs(&self.home).into_iter().filter(|d| !closed.iter().any(|c| safer_core::guard::inside(d, c))).collect();
             v.extend(capture::find(&dirs, &self.home, programs::recording_names(), now()));
             v.sort_by_key(|i| std::cmp::Reverse(i.size));
             programs::name_items(self, &mut v);
-            *self.junk.lock().unwrap() = (epoch, v.clone(), now());
+            *self.junk.lock() = (epoch, v.clone(), now());
             v
         });
         // Программы открывают и закрывают чаще, чем меняется дерево, поэтому это не кешируем.
@@ -214,7 +259,7 @@ impl App {
         // Настройку защиты меняют в любой момент, поэтому и её смотрим каждый раз.
         let shield = self.shield();
         for i in v.iter_mut().filter(|i| !matches!(i.kind, junk::Kind::Trash | junk::Kind::Vm)) {
-            if let Some(m) = shield.place(&i.path, &self.home) {
+            if let Some(m) = shield.as_ref().map_or_else(|e| Some(e.clone()), |s| s.place(&i.path, &self.home)) {
                 (i.level, i.picked, i.done, i.why) = (Level::Blocked, false, false, vec![m]);
             }
         }
@@ -225,18 +270,18 @@ impl App {
 
     pub fn agents(&self) -> Vec<Agent> {
         let trees: Vec<(String, u64)> = {
-            let j = self.junk.lock().unwrap();
+            let j = self.junk.lock();
             j.1.iter().filter(|i| i.kind == junk::Kind::Worktree).map(|i| (i.path.clone(), i.size)).collect()
         };
-        agents::find(&self.engine.tree.read().unwrap(), &self.home, &trees)
+        agents::find(&self.engine.tree.read(), &self.home, &trees)
     }
 
     /// Рост за последние `days` дней: время точки сравнения и папки.
     pub fn growth(&self, days: i64, min: u64) -> (i64, Vec<Growth>) {
-        let base = self.history.lock().unwrap().dirs_at(now() - days * DAY).ok().flatten();
+        let base = self.history.lock().dirs_at(now() - days * DAY).ok().flatten();
         match base {
             Some((ts, dirs)) => {
-                let t = self.engine.tree.read().unwrap();
+                let t = self.engine.tree.read();
                 (ts, grow::compare(&t, &dirs, &self.home, min, &[]))
             }
             None => (0, vec![]),
@@ -246,11 +291,11 @@ impl App {
     /// Что выросло и что уменьшилось с точки сравнения.
     pub fn changes(&self, days: i64) -> Changes {
         const MIN: u64 = 100_000_000;
-        let base = self.history.lock().unwrap().dirs_at(now() - days * DAY).ok().flatten();
+        let base = self.history.lock().dirs_at(now() - days * DAY).ok().flatten();
         // Точка, снятая пару часов назад, ещё не сравнение.
         let Some((since, dirs)) = base.filter(|b| now() - b.0 > 20 * 3600) else { return Changes::default() };
-        let used = self.history.lock().unwrap().series("disk", since - 3600, 5000).unwrap_or_default();
-        let t = self.engine.tree.read().unwrap();
+        let used = self.history.lock().series("disk", since - 3600, 5000).unwrap_or_default();
+        let t = self.engine.tree.read();
         Changes {
             since,
             before: used.iter().min_by_key(|p| (p.ts - since).abs()).map(|p| p.value),
@@ -261,7 +306,7 @@ impl App {
     }
 
     pub fn folder_size(&self, path: &str) -> Option<u64> {
-        let t = self.engine.tree.read().unwrap();
+        let t = self.engine.tree.read();
         t.find(path).map(|i| t.nodes[i as usize].size)
     }
 
@@ -269,11 +314,11 @@ impl App {
         let ts = now();
         let disk = self.disk();
         let sizes: Vec<(String, Option<u64>)> = {
-            let f = self.history.lock().unwrap().folders().unwrap_or_default();
+            let f = self.history.lock().folders().unwrap_or_default();
             let agents = self.agents().into_iter().map(|a| (format!("agent:{}", a.id), Some(a.size)));
             f.into_iter().map(|p| { let s = self.folder_size(&p); (p, s) }).chain(agents).collect()
         };
-        let h = self.history.lock().unwrap();
+        let h = self.history.lock();
         if disk.total > 0 {
             let _ = h.record("disk", ts, disk.used);
         }
@@ -286,26 +331,26 @@ impl App {
 
     fn remember_dirs(&self) {
         let ts = now();
-        let last = self.history.lock().unwrap().last_dirs().ok().flatten().unwrap_or(0);
+        let last = self.history.lock().last_dirs().ok().flatten().unwrap_or(0);
         if ts - last < DIRS_EVERY {
             return;
         }
         // Размеры собираем до блокировки истории: big_dirs сам её читает.
         let dirs = self.big_dirs();
-        let _ = self.history.lock().unwrap().record_dirs(ts, &dirs);
+        let _ = self.history.lock().record_dirs(ts, &dirs);
     }
 
     fn big_dirs(&self) -> Dirs {
         let also: Vec<String> = self.quiet().into_iter().map(|q| q.path).collect();
-        grow::snapshot(&self.engine.tree.read().unwrap(), &also)
+        grow::snapshot(&self.engine.tree.read(), &also)
     }
 
     /// С чем сравнивать рост по общему правилу.
     fn baseline(&self, rule: &Rule, ts: i64) -> Option<(i64, Dirs)> {
         if rule.hours > 1 {
-            return self.history.lock().unwrap().dirs_at(ts - rule.hours * 3600).ok().flatten();
+            return self.history.lock().dirs_at(ts - rule.hours * 3600).ok().flatten();
         }
-        let mut r = self.recent.lock().unwrap();
+        let mut r = self.recent.lock();
         while r.front().is_some_and(|x| x.0 < ts - 3900) {
             r.pop_front();
         }
@@ -321,7 +366,7 @@ impl App {
         let rules = self.folder_rules();
         let mut quiet: Vec<String> = self.quiet().into_iter().map(|q| q.path).collect();
         let hushed = |p: &str| quiet.iter().any(|q| p == q || p.starts_with(&format!("{q}/")));
-        let folders: Vec<String> = self.history.lock().unwrap().folders().unwrap_or_default();
+        let folders: Vec<String> = self.history.lock().folders().unwrap_or_default();
         // Период нужен, чтобы не повторяться раньше времени.
         let mut found: Vec<(i64, Growth, Rule)> = Vec::new();
         for p in folders {
@@ -333,7 +378,7 @@ impl App {
             if hushed(&p) {
                 continue;
             }
-            let first = self.history.lock().unwrap().series(&p, ts - r.hours * 3600, 1000).ok();
+            let first = self.history.lock().series(&p, ts - r.hours * 3600, 1000).ok();
             let (Some(first), Some(size)) = (first.and_then(|s| s.first().cloned()), self.folder_size(&p)) else {
                 continue;
             };
@@ -345,7 +390,7 @@ impl App {
         // У папок со своим правилом общее не действует.
         quiet.extend(rules.into_keys());
         if let Some((base, dirs)) = self.baseline(&rule, ts) {
-            let t = self.engine.tree.read().unwrap();
+            let t = self.engine.tree.read();
             for g in grow::compare(&t, &dirs, &self.home, rule.least(), &quiet) {
                 if rule.fires(g.before, g.now) {
                     // Общее сравнение знает причины роста, поэтому оно полезнее.
@@ -361,7 +406,7 @@ impl App {
             if hushed || found.iter().any(|f| f.1.path.starts_with(&a.path) || a.path == f.1.path) {
                 continue;
             }
-            let first = self.history.lock().unwrap().series(&key, ts - rule.hours * 3600, 1000).ok();
+            let first = self.history.lock().series(&key, ts - rule.hours * 3600, 1000).ok();
             let Some(first) = first.and_then(|s| s.first().cloned()) else { continue };
             if rule.fires(first.value, a.size) {
                 let g = Growth { path: a.path, before: first.value, now: a.size, repo: false, causes: vec![] };
@@ -370,7 +415,7 @@ impl App {
         }
         let mut any = false;
         for (since, g, rule) in found {
-            let h = self.history.lock().unwrap();
+            let h = self.history.lock();
             let step = (g.now - g.before) / 2;
             let told = h.last_alert(&g.path).ok().flatten();
             let pause = (rule.hours * 3600).max(DAY);
@@ -394,11 +439,11 @@ impl App {
         let then: u64 = self.setting("low_free", "0").parse().unwrap_or(0);
         if said > 0 && d.free > self.low_limit(d.total) / 5 * 6 {
             // Место снова есть: о следующей нехватке скажем сразу, не дожидаясь завтра.
-            let _ = self.history.lock().unwrap().set("low_said", "0");
+            let _ = self.history.lock().set("low_said", "0");
         }
         // Раз в сутки, а если место тает на глазах, то и раньше.
         if self.is_low(&d) && (ts - said > DAY || d.free < then / 2) && self.setting("notify", "1") == "1" {
-            let h = self.history.lock().unwrap();
+            let h = self.history.lock();
             let _ = h.set("low_said", &ts.to_string());
             let _ = h.set("low_free", &d.free.to_string());
             drop(h);
@@ -462,48 +507,75 @@ pub fn rescan(app: &AppHandle, s: &Shared) {
         return;
     }
     let (a, w) = (app.clone(), s.clone());
+    // Полная скорость, только если результат ждут: окно открыто или показывать пока нечего.
+    let front = !s.engine.ready() || app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false));
+    let _hurry = front.then(sys::Hurry::new);
     let live = Arc::new(AtomicBool::new(true));
     let on = live.clone();
+    // Даже если скан оборвётся внутренней ошибкой, окно не останется с бегущим счётчиком.
+    struct Over(AppHandle, Arc<AtomicBool>);
+    impl Drop for Over {
+        fn drop(&mut self) {
+            self.1.store(false, Release);
+            let _ = self.0.emit("scan", false);
+            let _ = self.0.emit("changed", ());
+        }
+    }
     std::thread::spawn(move || {
         while on.load(Acquire) {
-            let p = w.engine.progress.read().unwrap().clone();
+            let p = w.engine.progress.read().clone();
             let _ = a.emit("progress", (p.files.load(Relaxed), p.bytes.load(Relaxed)));
             std::thread::sleep(Duration::from_millis(150));
         }
     });
     let _ = app.emit("scan", true);
-    sys::yield_disk(false);
+    let _over = Over(app.clone(), live);
     s.engine.full_scan();
-    sys::yield_disk(true);
     unsafe { libmimalloc_sys::mi_collect(true) };
-    live.store(false, Release);
-    let _ = app.emit("scan", false);
-    let _ = app.emit("changed", ());
+}
+
+/// Внутренняя ошибка не должна останавливать фоновую работу: её причина уже в журнале ошибок, продолжаем.
+fn hold(f: impl FnOnce()) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
 }
 
 pub fn run(app: AppHandle, s: Shared) {
+    sys::yield_disk(true);
+    hold(|| begin(&app, &s));
+    watch(app, s);
+}
+
+fn begin(app: &AppHandle, s: &Shared) {
     let full = s.full_access.load(Acquire);
     let same = s.setting("full_access", "") == (full as u8).to_string();
     if !same {
         // Набор видимых папок другой: старые размеры сравнивать не с чем.
-        let h = s.history.lock().unwrap();
+        let h = s.history.lock();
         let _ = h.forget_dirs();
         let _ = h.set("full_access", &(full as u8).to_string());
     }
     s.sample();
-    tray::update(&app, &s);
-    if !(same && s.engine.restore()) {
-        rescan(&app, &s);
+    tray::update(app, s);
+    let kept = if same { s.engine.restore() } else { Kept::No };
+    if kept == Kept::Old {
+        // Прежняя карта видна сразу, а свежая заменит её, когда будет готова.
+        let _ = app.emit("changed", ());
+    }
+    if kept != Kept::Good {
+        rescan(app, s);
     }
     let _ = app.emit("changed", ());
     let (a, w) = (app.clone(), s.clone());
     std::thread::spawn(move || update::look(&a, &w, true));
-    sys::yield_disk(true);
+}
+
+fn watch(app: AppHandle, s: Shared) {
     let mut seen = Instant::now();
     let mut checked = Instant::now();
     let mut heard = Instant::now();
     let mut samples = 0u32;
     loop {
+        hold(|| {
         let window = app.get_webview_window("main").filter(|w| w.is_visible().unwrap_or(false));
         let helper = app.get_webview_window("helper").is_some();
         // Диск читаем, только когда на результат кто-то смотрит. Без окна изменения копятся в памяти
@@ -543,6 +615,53 @@ pub fn run(app: AppHandle, s: Shared) {
             let _ = s.engine.save_if_older(DAY);
             tray::update(&app, &s);
         }
+        });
         std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Не прочитался список защищённых папок: удалять нельзя ничего, а не «всё, что не защищено по умолчанию».
+    #[test]
+    fn unreadable_shield_stops_removal() {
+        let d = std::env::temp_dir().join(format!("cull-shield-{}", std::process::id()));
+        let s = App::new(d.clone()).unwrap();
+        assert!(s.guard().is_ok() && s.shield() == Ok(Shield::default()));
+        s.store("shield", &Shield { own: vec!["/x/mine".into()], ..Default::default() }).unwrap();
+        assert_eq!(s.shield().unwrap().own, ["/x/mine"]);
+        s.history.lock().set("shield", "{\"keys\":tr").unwrap();
+        assert_eq!(s.guard().err().unwrap().code, "shield.lost");
+        let path = format!("{}/cache", s.home);
+        let item: Item = Item {
+            path, title: "cache".into(), kind: junk::Kind::AppCache, size: 1, mtime: 0, level: Level::Safe, what: "what.app_cache".into(), why: vec![],
+            branch: None, picked: true, done: false, young: false, busy: None, ino: 0,
+        };
+        *s.junk.lock() = (s.engine.epoch.load(Acquire), vec![item], now());
+        let v = s.find_junk(60);
+        assert!(v[0].level == Level::Blocked && !v[0].picked && s.reclaim.load(Acquire) == 0);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Выход ждёт конца начатого удаления, а новое после этого не начинается.
+    #[test]
+    fn leaving_waits_for_the_current_item() {
+        let d = std::env::temp_dir().join(format!("cull-leave-{}", std::process::id()));
+        let s = App::new(d.clone()).unwrap();
+        let hand = s.hand(true, true).unwrap();
+        assert!(s.hand(true, true).is_err() && s.hand(false, true).is_ok());
+        std::thread::scope(|t| {
+            let since = Instant::now();
+            let out = t.spawn(|| s.leave());
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(s.leaving.load(Acquire));
+            drop(hand);
+            out.join().unwrap();
+            assert!((0.3..5.0).contains(&since.elapsed().as_secs_f64()));
+        });
+        assert!(s.hand(false, false).is_err() && !s.cleaning.load(Acquire));
+        std::fs::remove_dir_all(d).unwrap();
     }
 }

@@ -24,6 +24,19 @@ struct Queue {
     ready: Condvar,
     /// Задачи в очереди и в работе. Ноль — обход закончен.
     pending: AtomicUsize,
+    /// Один из потоков упал: остальным ждать нечего.
+    broken: AtomicBool,
+}
+
+struct Alarm<'a>(&'a Queue);
+impl Drop for Alarm<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.broken.store(true, Release);
+            let _g = self.0.jobs.lock();
+            self.0.ready.notify_all();
+        }
+    }
 }
 
 const SHARDS: usize = 64;
@@ -63,6 +76,7 @@ pub fn scan_beside(
         jobs: Mutex::new(vec![Job { id: 0, path: root.to_string() }]),
         ready: Condvar::new(),
         pending: AtomicUsize::new(1),
+        broken: AtomicBool::new(false),
     };
     let next_id = AtomicU32::new(1);
     let links: Vec<Mutex<HashMap<u64, u32>>> = (0..SHARDS).map(|_| Default::default()).collect();
@@ -121,6 +135,7 @@ fn worker(
     let mut names = Vec::new();
     let mut buf = DirBuf::default();
     let mut local: Vec<Job> = Vec::new();
+    let _alarm = Alarm(q);
     loop {
         let job = match local.pop() {
             Some(j) => j,
@@ -130,7 +145,7 @@ fn worker(
                     if let Some(j) = g.pop() {
                         break j;
                     }
-                    if q.pending.load(Acquire) == 0 {
+                    if q.pending.load(Acquire) == 0 || q.broken.load(Acquire) {
                         return (out, names);
                     }
                     g = q.ready.wait(g).unwrap();

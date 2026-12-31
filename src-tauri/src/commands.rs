@@ -23,7 +23,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
 async fn heavy<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, Msg> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(Msg::os)
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|_| Msg::new("err.internal"))
 }
 
 #[derive(Serialize)]
@@ -48,9 +48,9 @@ pub async fn status(s: State<'_, Shared>) -> Result<Status, Msg> {
     let s = s.inner().clone();
     heavy(move || {
         s.find_junk(60);
-        let files = s.engine.tree.read().unwrap().nodes.first().map_or(0, |n| n.files);
+        let files = s.engine.tree.read().nodes.first().map_or(0, |n| n.files);
         let disk = s.disk();
-        let pts = s.history.lock().unwrap().series("disk", now() - 14 * 86_400, 500).unwrap_or_default();
+        let pts = s.history.lock().series("disk", now() - 14 * 86_400, 500).unwrap_or_default();
         Status {
             disk,
             files,
@@ -82,8 +82,8 @@ pub async fn treemap(s: State<'_, Shared>, path: String, w: f32, h: f32) -> Resu
     let s = s.inner().clone();
     heavy(move || {
         let outside = s.outside();
-        let found = s.junk.lock().unwrap().1.clone();
-        let t = s.engine.tree.read().unwrap();
+        let found = s.junk.lock().1.clone();
+        let t = s.engine.tree.read();
         // Папку могли удалить, пока на неё смотрели: показываем ближайшую живую.
         let mut p = path.as_str();
         let id = loop {
@@ -103,7 +103,7 @@ pub async fn treemap(s: State<'_, Shared>, path: String, w: f32, h: f32) -> Resu
             .collect();
         let outside = if id == 0 { outside } else { vec![] };
         let shield = s.shield();
-        let held = |i: u32| shield.name(t.name(i)).is_some() || shield.covers(&t.path(i), &s.home);
+        let held = |i: u32| shield.as_ref().map_or(true, |s2| s2.name(t.name(i)).is_some() || s2.covers(&t.path(i), &s.home));
         Ok(Map {
             path: t.path(id),
             size: t.nodes[id as usize].size + outside.iter().map(|o| o.1).sum::<u64>(),
@@ -133,7 +133,7 @@ pub struct Inside {
 pub async fn inside(s: State<'_, Shared>, path: String) -> Result<Inside, Msg> {
     let s = s.inner().clone();
     heavy(move || {
-        let t = s.engine.tree.read().unwrap();
+        let t = s.engine.tree.read();
         let id = t.find(&path).ok_or(Msg::new("err.gone"))?;
         let mut children: Vec<Child> = t
             .children(id)
@@ -167,7 +167,7 @@ pub struct Slice {
 pub async fn slice(s: State<'_, Shared>, kinds: Vec<String>, files: Option<bool>) -> Result<Slice, Msg> {
     let s = s.inner().clone();
     heavy(move || {
-        let t = s.engine.tree.read().unwrap();
+        let t = s.engine.tree.read();
         let (pieces, total) = safer_core::slice::pieces(&t, &s.home, &kinds, if files == Some(true) { 120 } else { 40 }, files == Some(true));
         Slice { total, pieces }
     })
@@ -186,7 +186,7 @@ pub async fn volumes(s: State<'_, Shared>) -> Result<(Vec<(&'static str, u64)>, 
 pub async fn denied(s: State<'_, Shared>) -> Result<Vec<String>, Msg> {
     let s = s.inner().clone();
     heavy(move || {
-        let t = s.engine.tree.read().unwrap();
+        let t = s.engine.tree.read();
         let mut v = Vec::new();
         let mut stack = vec![0u32];
         while let Some(i) = stack.pop() {
@@ -216,9 +216,9 @@ pub async fn junk(s: State<'_, Shared>) -> Result<Vec<Item>, Msg> {
 pub async fn big_files(s: State<'_, Shared>) -> Result<Vec<Item>, Msg> {
     let s = s.inner().clone();
     heavy(move || {
-        let mut v = junk::big_files(&s.engine.tree.read().unwrap(), &s.home, now(), 500_000_000, 90);
+        let mut v = junk::big_files(&s.engine.tree.read(), &s.home, now(), 500_000_000, 90);
         // Модель, образ машины или запись экрана уже показаны под своим именем.
-        let known: std::collections::HashSet<String> = s.junk.lock().unwrap().1.iter().map(|i| i.path.clone()).collect();
+        let known: std::collections::HashSet<String> = s.junk.lock().1.iter().map(|i| i.path.clone()).collect();
         v.retain(|i| !std::path::Path::new(&i.path).ancestors().any(|p| known.contains(p.to_string_lossy().as_ref())));
         s.age().apply(&mut v, now());
         v
@@ -256,7 +256,7 @@ pub async fn search(s: State<'_, Shared>, text: String) -> Result<search::Found,
     let s = s.inner().clone();
     // Прежний поиск мелких файлов относился к другому слову.
     s.search.fetch_add(1, AcqRel);
-    heavy(move || search::tree(&s.engine.tree.read().unwrap(), &text, 500)).await
+    heavy(move || search::tree(&s.engine.tree.read(), &text, 500)).await
 }
 
 /// Файлы меньше мегабайта: идёт по всему каталогу диска, поэтому только по просьбе. Найденное приходит сразу.
@@ -293,33 +293,36 @@ type Sure = std::collections::HashMap<String, Vec<String>>;
 pub async fn clean(app: AppHandle, s: State<'_, Shared>, paths: Vec<String>, forever: bool, sure: Option<Sure>) -> Result<Vec<Outcome>, Msg> {
     let s = s.inner().clone();
     heavy(move || {
-        if s.cleaning.swap(true, AcqRel) {
-            return Err(Msg::new("err.busy"));
-        }
+        let guard = s.guard()?;
+        let hand = s.hand(true, true)?;
         let want: HashSet<&str> = paths.iter().map(String::as_str).collect();
         let mut items: Vec<Item> =
-            s.junk.lock().unwrap().1.iter().filter(|i| want.contains(i.path.as_str())).cloned().collect();
+            s.junk.lock().1.iter().filter(|i| want.contains(i.path.as_str())).cloned().collect();
         // Среди этих находок только те, что окно уже показало: заново программы не спрашиваем.
-        let direct: Vec<Item> = s.direct.lock().unwrap().1.iter().filter(|i| want.contains(i.path.as_str())).cloned().collect();
+        let direct: Vec<Item> = s.direct.lock().1.iter().filter(|i| want.contains(i.path.as_str())).cloned().collect();
         let names: HashMap<String, String> = direct.iter().map(|i| (i.path.clone(), format!("{}: {}", match i.kind { junk::Kind::Docker => "Docker", junk::Kind::Model => "Ollama", _ => "Simulator" }, i.title))).collect();
         items.extend(direct);
         programs::mark_busy(&mut items);
         // Сначала внешние папки: вложенные уйдут вместе с ними.
         items.sort_by_key(|i| i.path.len());
         let n = items.len();
-        let out = clean::clean(&items, &s.guard(), forever, &sure.unwrap_or_default(), |i, o| {
+        let out = clean::clean(&items, &guard, forever, &sure.unwrap_or_default(), |i, o| {
+            // В журнале вместо внутреннего номера образа или устройства стоит его имя.
+            let mut told = o.clone();
+            if let Some(n) = names.get(&o.path) {
+                told.path = n.clone();
+            }
+            tidy::log(&s, "clean", &told);
             let _ = app.emit("cleaning", (i, n, o.path.clone()));
+            !s.leaving.load(Acquire)
         });
         let gone: Vec<String> = out.iter().filter(|o| o.error.is_none()).map(|o| o.path.clone()).collect();
         s.engine.removed(&gone);
         s.engine.removed(&[in_trash(&s)]);
-        // В журнале вместо внутреннего номера образа или устройства стоит его имя.
-        let told: Vec<Outcome> = out.iter().cloned().map(|mut o| { if let Some(n) = names.get(&o.path) { o.path = n.clone(); } o }).collect();
-        tidy::log(&s, "clean", &told);
         if !names.is_empty() {
-            s.direct.lock().unwrap().0 = 0;
+            s.direct.lock().0 = 0;
         }
-        s.cleaning.store(false, Release);
+        drop(hand);
         s.find_junk(0);
         tray::update(&app, &s);
         let _ = app.emit("changed", ());
@@ -335,7 +338,7 @@ pub async fn trash_path(app: AppHandle, s: State<'_, Shared>, path: String, sure
     heavy(move || {
         clean::check_path(&path, &s.home)?;
         let (ino, size) = {
-            let t = s.engine.tree.read().unwrap();
+            let t = s.engine.tree.read();
             match t.find(&path) {
                 Some(id) => (t.nodes[id as usize].ino, t.nodes[id as usize].size),
                 // Мелких файлов в дереве нет, их нашёл поиск.
@@ -348,10 +351,12 @@ pub async fn trash_path(app: AppHandle, s: State<'_, Shared>, path: String, sure
         };
         clean::same_object(&path, ino)?;
         let sure = sure.unwrap_or_default();
-        let done = s.guard().check(&path, How::ALL, sure.get(&path).map_or(&[], |v| v)).and_then(|_| Ok(clean::trash(&path)?));
+        let guard = s.guard()?;
+        let _hand = s.hand(false, true)?;
+        let done = guard.check(&path, How::ALL, sure.get(&path).map_or(&[], |v| v)).and_then(|_| Ok(clean::trash(&path)?));
         let out = Outcome::new(&path, size, done);
         if out.error.is_none() {
-            tidy::log(&s, "map", std::slice::from_ref(&out));
+            tidy::log(&s, "map", &out);
             s.engine.removed(&[path, in_trash(&s)]);
             let _ = app.emit("changed", ());
         }
@@ -365,7 +370,7 @@ fn in_trash(s: &Shared) -> String {
 }
 
 fn trash_size(s: &Shared) -> Option<u64> {
-    let t = s.engine.tree.read().unwrap();
+    let t = s.engine.tree.read();
     let n = &t.nodes[t.find(&format!("{}/.Trash", s.home))? as usize];
     (!n.has(F_DENIED)).then_some(n.size)
 }
@@ -383,7 +388,7 @@ pub async fn trash_list(s: State<'_, Shared>) -> Result<Vec<Trashed>, Msg> {
     heavy(move || {
         let list = clean::trash_entries(&s.home)?;
         s.engine.removed(&[in_trash(&s)]);
-        let t = s.engine.tree.read().unwrap();
+        let t = s.engine.tree.read();
         let size = |name: &str| t.find(&format!("{}/.Trash/{name}", s.home)).map_or(0, |i| t.nodes[i as usize].size);
         let mut v: Vec<Trashed> = list.into_iter().map(|(name, ino)| Trashed { size: size(&name), name, ino }).collect();
         v.sort_by_key(|x| std::cmp::Reverse(x.size));
@@ -397,12 +402,10 @@ pub async fn trash_list(s: State<'_, Shared>) -> Result<Vec<Trashed>, Msg> {
 pub async fn trash_empty(app: AppHandle, s: State<'_, Shared>, seen: Vec<(String, u64)>) -> Result<usize, Msg> {
     let s = s.inner().clone();
     heavy(move || {
-        if s.cleaning.swap(true, AcqRel) {
-            return Err(Msg::new("err.busy"));
-        }
+        let hand = s.hand(true, true)?;
         let left = clean::empty_trash(&s.home, &seen);
         s.engine.removed(&[in_trash(&s)]);
-        s.cleaning.store(false, Release);
+        drop(hand);
         s.find_junk(0);
         tray::update(&app, &s);
         let _ = app.emit("changed", ());
@@ -425,7 +428,7 @@ pub async fn agents(s: State<'_, Shared>) -> Result<Vec<AgentRow>, Msg> {
     heavy(move || {
         s.find_junk(60);
         let list = s.agents();
-        let h = s.history.lock().unwrap();
+        let h = s.history.lock();
         list.into_iter()
             .map(|agent| {
                 let key = format!("agent:{}", agent.id);
@@ -564,7 +567,7 @@ pub async fn auto_preview(s: State<'_, Shared>, rule: Auto) -> Result<(usize, u6
 #[tauri::command]
 pub async fn journal(s: State<'_, Shared>) -> Result<Vec<Removed>, Msg> {
     let s = s.inner().clone();
-    heavy(move || s.history.lock().unwrap().removed(500).map_err(Msg::os)).await?
+    heavy(move || s.history.lock().removed(500).map_err(Msg::os)).await?
 }
 
 #[tauri::command]
@@ -576,7 +579,7 @@ pub async fn restore(s: State<'_, Shared>, id: i64) -> Result<(), Msg> {
 /// Результат прошлого поиска.
 #[tauri::command]
 pub fn dupes(s: State<'_, Shared>) -> Vec<Group> {
-    s.dupes.lock().unwrap().clone()
+    s.dupes.lock().clone()
 }
 
 #[tauri::command]
@@ -584,7 +587,8 @@ pub async fn dupes_find(app: AppHandle, s: State<'_, Shared>) -> Result<Vec<Grou
     let s = s.inner().clone();
     heavy(move || {
         s.dupes_stop.store(false, Release);
-        let sets = same::candidates(&s.engine.tree.read().unwrap(), &s.home);
+        let _hurry = sys::Hurry::new();
+        let sets = same::candidates(&s.engine.tree.read(), &s.home);
         let mut said = std::time::Instant::now();
         let v = same::find(&sets, || s.dupes_stop.load(Acquire), |read, total| {
             if said.elapsed().as_millis() > 150 {
@@ -592,7 +596,7 @@ pub async fn dupes_find(app: AppHandle, s: State<'_, Shared>) -> Result<Vec<Grou
                 let _ = app.emit("dupes", (read, total));
             }
         })?;
-        *s.dupes.lock().unwrap() = v.clone();
+        *s.dupes.lock() = v.clone();
         Ok(v)
     })
     .await?
@@ -607,22 +611,25 @@ pub fn dupes_stop(s: State<'_, Shared>) {
 pub async fn dupes_trash(app: AppHandle, s: State<'_, Shared>, paths: Vec<String>) -> Result<Vec<Outcome>, Msg> {
     let s = s.inner().clone();
     heavy(move || {
-        let guard = s.guard();
-        let list = same::removable(&s.dupes.lock().unwrap(), &paths)?;
+        let guard = s.guard()?;
+        let _hand = s.hand(false, true)?;
+        let list = same::removable(&s.dupes.lock(), &paths)?;
         let out: Vec<Outcome> = list
             .into_iter()
+            .take_while(|_| !s.leaving.load(Acquire))
             .map(|(c, size)| {
                 let done = clean::check_path(&c.path, &s.home)
                     .map_err(Into::into)
                     .and_then(|_| guard.check(&c.path, How { names: true, ..Default::default() }, &[]))
                     .and_then(|_| Ok(clean::trash(&c.path)?));
-                Outcome::new(&c.path, size, done)
+                let o = Outcome::new(&c.path, size, done);
+                tidy::log(&s, "dupes", &o);
+                o
             })
             .collect();
-        tidy::log(&s, "dupes", &out);
         let gone: Vec<String> = out.iter().filter(|o| o.error.is_none()).map(|o| o.path.clone()).collect();
         s.engine.removed(&gone);
-        let mut d = s.dupes.lock().unwrap();
+        let mut d = s.dupes.lock();
         d.iter_mut().for_each(|g| g.copies.retain(|c| !gone.contains(&c.path)));
         d.retain(|g| g.copies.len() > 1);
         drop(d);
@@ -661,14 +668,14 @@ pub fn reveal(path: String) -> Result<(), Msg> {
 #[tauri::command]
 pub async fn repos(s: State<'_, Shared>) -> Result<Vec<Repo>, Msg> {
     let s = s.inner().clone();
-    heavy(move || kind::repos(&s.engine.tree.read().unwrap(), &s.home)).await
+    heavy(move || kind::repos(&s.engine.tree.read(), &s.home)).await
 }
 
 #[tauri::command]
 pub async fn history(s: State<'_, Shared>, key: String, days: i64) -> Result<Vec<Point>, Msg> {
     let s = s.inner().clone();
     heavy(move || {
-        s.history.lock().unwrap().series(&key, now() - days.clamp(1, 366) * 86_400, 400).map_err(Msg::os)
+        s.history.lock().series(&key, now() - days.clamp(1, 366) * 86_400, 400).map_err(Msg::os)
     })
     .await?
 }
@@ -686,13 +693,13 @@ pub struct Folder {
 pub async fn folders(s: State<'_, Shared>, days: i64) -> Result<Vec<Folder>, Msg> {
     let s = s.inner().clone();
     heavy(move || {
-        let list = s.history.lock().unwrap().folders().map_err(Msg::os)?;
+        let list = s.history.lock().folders().map_err(Msg::os)?;
         let rules = s.folder_rules();
         Ok(list
             .into_iter()
             .map(|path| {
                 let size = s.folder_size(&path);
-                let h = s.history.lock().unwrap();
+                let h = s.history.lock();
                 let points = h.series(&path, now() - days.clamp(1, 366) * 86_400, 200).unwrap_or_default();
                 let day_ago = h
                     .series(&path, now() - 86_400, 1000)
@@ -711,7 +718,7 @@ pub async fn add_folder(app: AppHandle, s: State<'_, Shared>, path: String) -> R
     heavy(move || {
         let path = safer_core::tree::user_path(path.trim_end_matches('/')).to_string();
         let size = s.folder_size(&path).ok_or(Msg::new("err.not_on_disk"))?;
-        let h = s.history.lock().unwrap();
+        let h = s.history.lock();
         h.add_folder(&path, now()).map_err(Msg::os)?;
         h.record(&path, now(), size).map_err(Msg::os)?;
         drop(h);
@@ -723,7 +730,7 @@ pub async fn add_folder(app: AppHandle, s: State<'_, Shared>, path: String) -> R
 
 #[tauri::command]
 pub fn remove_folder(app: AppHandle, s: State<'_, Shared>, path: String) -> Result<(), Msg> {
-    s.history.lock().unwrap().remove_folder(&path).map_err(Msg::os)?;
+    s.history.lock().remove_folder(&path).map_err(Msg::os)?;
     let mut rules = s.folder_rules();
     if rules.remove(&path).is_some() {
         s.store("folder_rules", &rules)?;
@@ -742,8 +749,8 @@ pub async fn growth(s: State<'_, Shared>, days: i64) -> Result<(i64, Vec<Growth>
 pub async fn alerts(s: State<'_, Shared>) -> Result<Vec<(i64, serde_json::Value)>, Msg> {
     let s = s.inner().clone();
     heavy(move || {
-        let v = s.history.lock().unwrap().alerts(30).map_err(Msg::os)?;
-        let t = s.engine.tree.read().unwrap();
+        let v = s.history.lock().alerts(30).map_err(Msg::os)?;
+        let t = s.engine.tree.read();
         // Размер берём нынешний: с момента уведомления папка могла измениться.
         let fresh = |j: String| {
             let mut j: serde_json::Value = serde_json::from_str(&j).ok()?;
@@ -763,25 +770,38 @@ pub async fn copies(s: State<'_, Shared>, path: String) -> Result<(copies::Copie
     let s = s.inner().clone();
     heavy(move || {
         let known = {
-            let t = s.engine.tree.read().unwrap();
+            let t = s.engine.tree.read();
             t.find(&path).map(|i| t.nodes[i as usize].mtime as i64)
         };
         let m = std::fs::symlink_metadata(&path).map_err(|_| "err.gone")?;
         let newest = known.unwrap_or(0).max(m.mtime());
-        let kept: Vec<copies::Kept> = s.history.lock().unwrap().removed(i64::MAX).map_err(Msg::os)?
+        let kept: Vec<copies::Kept> = s.history.lock().removed(i64::MAX).map_err(Msg::os)?
             .into_iter()
             .filter_map(|r| Some(copies::Kept { since: r.restored?, at: r.away?.at, path: r.path }))
             .collect();
         let shield = s.shield();
         let name = path.rsplit('/').next().unwrap_or(&path);
-        let held = shield.place(&path, &s.home).or_else(|| shield.name(name).map(|c| Msg::new(c).with("name", name)));
+        let held = match shield {
+            Ok(shield) => shield.place(&path, &s.home).or_else(|| shield.name(name).map(|c| Msg::new(c).with("name", name))),
+            Err(e) => Some(e),
+        };
         Ok((copies::of(&path, &s.home, newest, &kept), held))
     })
     .await?
 }
 
 #[tauri::command]
-pub fn set_shield(app: AppHandle, s: State<'_, Shared>, shield: Shield) -> Result<(), Msg> {
+/// `anew`: прежний список не читается, человек это видел и сохраняет новый вместо него.
+pub fn set_shield(app: AppHandle, s: State<'_, Shared>, shield: Shield, anew: Option<bool>) -> Result<(), Msg> {
+    if let Err(e) = s.shield() {
+        if anew != Some(true) {
+            return Err(e);
+        }
+        let h = s.history.lock();
+        if let Ok(Some(old)) = h.get("shield") {
+            let _ = h.set("shield_lost", &old);
+        }
+    }
     s.store("shield", &shield.tidy())?;
     let _ = app.emit("changed", ());
     Ok(())
@@ -797,6 +817,8 @@ pub struct Settings {
     rule: Rule,
     quiet: Vec<Quiet>,
     shield: Shield,
+    /// Список защищённых папок не прочитался, и `shield` здесь только стандартный.
+    shield_lost: bool,
     low_gb: u64,
     auto: Auto,
     age: Age,
@@ -814,7 +836,8 @@ pub fn settings(app: AppHandle, s: State<'_, Shared>) -> Settings {
         tray_title: s.setting("tray_title", "1") == "1",
         rule: s.rule(),
         quiet: s.quiet(),
-        shield: s.shield(),
+        shield_lost: s.shield().is_err(),
+        shield: s.shield().unwrap_or_default(),
         low_gb: s.low_gb(),
         auto: tidy::rule(&s),
         age: s.age(),
@@ -852,7 +875,7 @@ pub fn set_setting(app: AppHandle, s: State<'_, Shared>, key: String, value: Str
             if value == "1" { a.enable() } else { a.disable() }.map_err(Msg::os)?;
         }
         "lang" | "theme" | "notify" | "tray_title" | "update" | "low_gb" => {
-            s.history.lock().unwrap().set(&key, &value).map_err(Msg::os)?;
+            s.history.lock().set(&key, &value).map_err(Msg::os)?;
             if key == "lang" {
                 i18n::choose(&value);
             }
@@ -959,5 +982,6 @@ pub fn drag_app(app: AppHandle, window: tauri::WebviewWindow) {
 /// Ошибки окна попадают в журнал процесса: иначе о них никто не узнает.
 #[tauri::command]
 pub fn ui_log(text: String) {
-    eprintln!("окно: {}", text.chars().take(500).collect::<String>());
+    let text: String = text.chars().take(500).collect();
+    if text.starts_with("готово") { eprintln!("окно: {text}") } else { crate::fault::note(&format!("окно: {text}")) }
 }

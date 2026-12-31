@@ -76,7 +76,7 @@ fn docker_removes_by_name_and_never_volumes() {
     let log = engine(&home);
     let items = docker::read(&df(), |_| 0);
     let guard = Guard::new(&home, Shield::default());
-    let run = |forever| clean::clean(&items, &guard, forever, &HashMap::new(), |_, _| {});
+    let run = |forever| clean::clean(&items, &guard, forever, &HashMap::new(), |_, _| true);
     let soft = run(false);
     assert!(soft.iter().all(|o| o.error.is_some()), "в Корзину это не отправить");
     assert!(log.lock().unwrap().is_empty());
@@ -187,7 +187,7 @@ fn logs_outside_library_are_found_and_checked() {
     assert!(logs.iter().all(|i| !i.picked && i.level == Level::Review));
     assert!(big_files(&t, &h, now() + 200 * 86_400, 1, 90).iter().all(|i| !is_log(&i.title)));
     let guard = Guard::new(&h, Shield::default());
-    let run = |sure: &HashMap<String, Vec<String>>| clean::clean(&logs, &guard, true, sure, |_, _| {});
+    let run = |sure: &HashMap<String, Vec<String>>| clean::clean(&logs, &guard, true, sure, |_, _| true);
     // Пока файл открыт, удалить его нельзя.
     let mut tail = std::process::Command::new("/usr/bin/tail").args(["-f", &mine]).stdout(std::process::Stdio::null()).spawn().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(500));
@@ -241,8 +241,8 @@ fn ollama_keeps_shared_files() {
     assert!(ollama::remove(&one.path, &h).is_err() && there(&a));
     std::fs::remove_file(&bad).unwrap();
     let guard = Guard::new(&h, Shield::default());
-    assert!(clean::clean(&[one.clone()], &guard, false, &HashMap::new(), |_, _| {})[0].error.is_some() && there(&a));
-    assert!(clean::clean(&[one], &guard, true, &HashMap::new(), |_, _| {})[0].error.is_none());
+    assert!(clean::clean(&[one.clone()], &guard, false, &HashMap::new(), |_, _| true)[0].error.is_some() && there(&a));
+    assert!(clean::clean(&[one], &guard, true, &HashMap::new(), |_, _| true)[0].error.is_none());
     assert!(!there(&a) && there(&b) && there(&both));
     ollama::remove(&ollama::find(&h)[0].path, &h).unwrap();
     assert!(!there(&b) && !there(&both));
@@ -270,7 +270,7 @@ fn models_machines_dumps_and_captures() {
     assert!(v.iter().filter(|i| matches!(i.kind, Kind::Model | Kind::Vm | Kind::Dump)).all(|i| !i.picked && i.level != Level::Safe));
     let guard = Guard::new(&h, Shield::default());
     let vm: Vec<Item> = v.iter().filter(|i| i.kind == Kind::Vm).cloned().collect();
-    assert!(clean::clean(&vm, &guard, true, &HashMap::new(), |_, _| {}).iter().all(|o| o.error.is_some()), "машины не удаляем никогда");
+    assert!(clean::clean(&vm, &guard, true, &HashMap::new(), |_, _| true).iter().all(|o| o.error.is_some()), "машины не удаляем никогда");
     assert!(std::path::Path::new(&format!("{h}/Parallels/Win.pvm/disk")).exists());
 
     let desk = format!("{h}/Desktop");

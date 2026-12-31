@@ -601,5 +601,8 @@
  "why.vm": "It holds a whole system with its files. Delete it in the program that runs it",
  "clean.direct_ollama": "Ollama models are deleted right away, without the Trash",
  "err.ollama": "Could not read the list of Ollama models",
- "cloud.wake": "Continuing after a restart"
+ "cloud.wake": "Continuing after a restart",
+ "shield.lost": "The list of protected folders could not be read, so nothing is being deleted right now. Check it in Settings",
+ "shield.anew": "Save the list again",
+ "err.internal": "Internal error. The app keeps working, and the cause is saved in the error log"
 }

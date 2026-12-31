@@ -1,7 +1,7 @@
 //! Значок в строке меню.
 use crate::state::Shared;
 use crate::{i18n, open_window};
-use std::sync::Mutex;
+use parking_lot::Mutex;
 use std::sync::atomic::Ordering::*;
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -23,7 +23,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             "login" => {
                 let a = app.autolaunch();
                 let _ = if a.is_enabled().unwrap_or(false) { a.disable() } else { a.enable() };
-                SHOWN.lock().unwrap().clear();
+                SHOWN.lock().clear();
                 update(app, app.state::<Shared>().inner());
             }
             "clean" => open_window(app, "clean"),
@@ -44,7 +44,7 @@ pub fn update(app: &AppHandle, s: &Shared) {
         i18n::t("tray.used", &[("used", &i18n::size(d.used)), ("pct", &pct)]),
         i18n::t("tray.junk", &[("size", &i18n::size(s.reclaim.load(Acquire)))]),
     ];
-    let folders = s.history.lock().unwrap().folders().unwrap_or_default();
+    let folders = s.history.lock().folders().unwrap_or_default();
     let mut f: Vec<(String, u64)> =
         folders.into_iter().filter_map(|p| s.folder_size(&p).map(|z| (p, z))).collect();
     f.sort_by_key(|x| std::cmp::Reverse(x.1));
@@ -54,10 +54,10 @@ pub fn update(app: &AppHandle, s: &Shared) {
     let login = app.autolaunch().is_enabled().unwrap_or(false);
     let mut key = lines.clone();
     key.extend([title.clone().unwrap_or_default(), login.to_string(), i18n::current().into()]);
-    if *SHOWN.lock().unwrap() == key {
+    if *SHOWN.lock() == key {
         return;
     }
-    *SHOWN.lock().unwrap() = key;
+    *SHOWN.lock() = key;
     let a = app.clone();
     let _ = app.run_on_main_thread(move || {
         let Some(tray) = a.tray_by_id("tray") else { return };

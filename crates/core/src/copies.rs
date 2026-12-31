@@ -3,7 +3,7 @@ use crate::git;
 use crate::msg::Msg;
 use objc2_foundation::{NSArray, NSDate, NSDictionary, NSFileManager, NSString, NSURL};
 use serde::Serialize;
-use std::sync::Mutex;
+use parking_lot::Mutex;
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -64,7 +64,7 @@ fn synced(path: &str) -> bool {
 /// Когда Time Machine закончила последнюю копию. Ответ помним десять минут.
 fn backup() -> Option<i64> {
     static LAST: Mutex<Option<(i64, Option<i64>)>> = Mutex::new(None);
-    let mut l = LAST.lock().unwrap();
+    let mut l = LAST.lock();
     if let Some((ts, v)) = *l && crate::now() - ts < 600 {
         return v;
     }

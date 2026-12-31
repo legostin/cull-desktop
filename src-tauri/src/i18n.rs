@@ -1,7 +1,8 @@
 //! Переводы для меню и уведомлений. Те же файлы читает окно.
 use std::collections::HashMap;
 use safer_core::NAME;
-use std::sync::{OnceLock, RwLock};
+use parking_lot::RwLock;
+use std::sync::OnceLock;
 
 macro_rules! langs {
     ($($code:literal),*) => {
@@ -35,10 +36,10 @@ pub fn system() -> &'static str {
 /// "auto" или код языка.
 pub fn choose(lang: &str) {
     let l = FILES.iter().map(|f| f.0).find(|c| *c == lang).unwrap_or_else(system);
-    *NOW.write().unwrap() = l;
+    *NOW.write() = l;
 }
 pub fn current() -> &'static str {
-    *NOW.read().unwrap()
+    *NOW.read()
 }
 
 pub fn t(key: &str, args: &[(&str, &str)]) -> String {

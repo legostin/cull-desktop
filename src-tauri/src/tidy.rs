@@ -18,9 +18,12 @@ pub fn preview(s: &App, rule: &Auto) -> Vec<Item> {
     auto::choose(&s.find_junk(60), &rule.clone().tidy(), s.disk().free, now())
 }
 
-pub fn log(s: &App, how: &str, list: &[Outcome]) {
-    if list.iter().any(|o| o.error.is_none()) {
-        let _ = s.history.lock().unwrap().add_removed(now(), how, list);
+/// Записывает удалённое сразу: если программу закроют посреди очистки, вернуть можно будет и то, что уже ушло.
+pub fn log(s: &App, how: &str, o: &Outcome) {
+    if o.error.is_none()
+        && let Err(e) = s.history.lock().add_removed(now(), how, std::slice::from_ref(o))
+    {
+        crate::fault::note(&format!("журнал очисток: {e}"));
     }
 }
 
@@ -32,15 +35,16 @@ pub fn run(app: &AppHandle, s: &App) {
         return;
     }
     let items = preview(s, &rule);
-    if items.is_empty() || s.cleaning.swap(true, AcqRel) {
-        return;
-    }
-    let _ = s.history.lock().unwrap().set("auto_last", &now().to_string());
-    let out = clean::clean(&items, &s.guard(), false, &Default::default(), |_, _| {});
-    log(s, "auto", &out);
+    let (false, Ok(guard)) = (items.is_empty(), s.guard()) else { return };
+    let Ok(hand) = s.hand(true, false) else { return };
+    let _ = s.history.lock().set("auto_last", &now().to_string());
+    let out = clean::clean(&items, &guard, false, &Default::default(), |_, o| {
+        log(s, "auto", o);
+        !s.leaving.load(Acquire)
+    });
     let gone: Vec<&Outcome> = out.iter().filter(|o| o.error.is_none()).collect();
     s.engine.removed(&gone.iter().map(|o| o.path.clone()).collect::<Vec<_>>());
-    s.cleaning.store(false, Release);
+    drop(hand);
     s.find_junk(0);
     let _ = app.emit("changed", ());
     if !gone.is_empty() {
@@ -51,9 +55,9 @@ pub fn run(app: &AppHandle, s: &App) {
 }
 
 pub fn restore(s: &App, id: i64) -> Result<(), Msg> {
-    let list = s.history.lock().unwrap().removed(i64::MAX).map_err(Msg::os)?;
+    let list = s.history.lock().removed(i64::MAX).map_err(Msg::os)?;
     let r = list.into_iter().find(|r| r.id == id && r.restored.is_none()).ok_or(Msg::new("journal.gone"))?;
     let back = r.back.ok_or(Msg::new("journal.gone"))?;
     clean::restore(&r.path, &back, r.ino)?;
-    s.history.lock().unwrap().set_restored(id, now()).map_err(Msg::os)
+    s.history.lock().set_restored(id, now()).map_err(Msg::os)
 }

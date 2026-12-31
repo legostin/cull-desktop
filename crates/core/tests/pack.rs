@@ -48,6 +48,26 @@ fn away(p: &Packed) -> Away {
 }
 
 #[test]
+fn many_pieces_open_as_one_archive() {
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path().join("many");
+    fs::create_dir(&r).unwrap();
+    for i in 0..5u8 {
+        let b: Vec<u8> = (0..5_000_003u32).map(|x| (x.wrapping_mul(2_654_435_761) >> 13) as u8 ^ i).collect();
+        fs::write(r.join(format!("f{i}.bin")), b).unwrap();
+    }
+    let p = pack(&r, &look(&r).unwrap(), &d.path().join("tmp"), &|| false, |_, _, _| {}).unwrap();
+    assert_eq!(safer_core::pack::sum(&p.file, &|| false).unwrap(), (p.sum.clone(), p.len));
+    fs::create_dir(d.path().join("out")).unwrap();
+    sh(d.path(), "/usr/bin/tar -xzf tmp/many.tar.gz -C out && diff -r many out/many && /usr/bin/gzip -t tmp/many.tar.gz");
+    // Отмена посреди сжатия не оставляет ни файла, ни потоков.
+    let n = std::cell::Cell::new(0);
+    let stop = || { n.set(n.get() + 1); n.get() > 1 };
+    assert_eq!(pack(&r, &look(&r).unwrap(), &d.path().join("tmp2"), &stop, |_, _, _| {}).err().unwrap().code, "cloud.cancelled");
+    assert!(!d.path().join("tmp2/many.tar.gz").exists());
+}
+
+#[test]
 fn repository_comes_back_the_same() {
     let d = tempfile::tempdir().unwrap();
     let r = repo(d.path());

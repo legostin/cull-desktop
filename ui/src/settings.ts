@@ -46,7 +46,7 @@ export function settingsPage(relabel: (lang: string) => Promise<unknown>, at = "
     body.replaceChildren(
       group(t("set.general"), false, [opt(t("set.lang"), null, lang), opt(t("set.theme"), null, theme), check("login"), check("tray_title")]),
       group(t("rule.button"), false, [check("notify"), v.notify && h("div", { class: "opt" }, ruleEditor(v.rule, (rule) => attempt(() => call("set_rule", { rule })))), v.notify && quiet, v.notify && opt(t("set.low"), null, low)]),
-      group(t("shield.title"), t("shield.hint"), [...(["keys", "photos", "bases"] as const).map((k) => opt(t(`shield.${k}_name`), t(`shield.${k}_hint`), toggle(v.shield[k], (on) => guard({ [k]: on }), t(`shield.${k}_name`)))), mine]),
+      group(t("shield.title"), t("shield.hint"), [v.shield_lost && h("div", { class: "opt" }, h("span", { class: "grow1" }, t("shield.lost")), h("button", { class: "primary", onclick: async () => { await attempt(() => call("set_shield", { shield: v.shield, anew: true })); forget(); void refresh(); } }, t("shield.anew"))), ...(["keys", "photos", "bases"] as const).map((k) => opt(t(`shield.${k}_name`), t(`shield.${k}_hint`), toggle(v.shield[k], (on) => guard({ [k]: on }), t(`shield.${k}_name`)))), mine]),
       group(t("nav.clean"), false, [ageEditor(v.age), autoEditor(v.auto)]),
       group(t("set.data"), false, [
         opt(t("access.title"), t(now.st.full_access ? "access.on" : "access.text"), !now.st.full_access && h("button", { class: "primary", onclick: () => show("access") }, t("access.open"))),

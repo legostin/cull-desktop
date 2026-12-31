@@ -601,5 +601,8 @@
  "why.vm": "Enthält ein ganzes System mit Dateien. Löschen Sie es im zugehörigen Programm",
  "clean.direct_ollama": "Ollama-Modelle werden sofort gelöscht, ohne Papierkorb",
  "err.ollama": "Die Liste der Ollama-Modelle ist nicht lesbar",
- "cloud.wake": "Wird nach dem Neustart fortgesetzt"
+ "cloud.wake": "Wird nach dem Neustart fortgesetzt",
+ "shield.lost": "Die Liste der geschützten Ordner konnte nicht gelesen werden, daher wird gerade nichts gelöscht. Prüfen Sie sie in den Einstellungen",
+ "shield.anew": "Liste neu speichern",
+ "err.internal": "Interner Fehler. Die App läuft weiter, die Ursache steht im Fehlerprotokoll"
 }

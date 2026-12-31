@@ -25,6 +25,7 @@ core-foundation = "0.10"
 objc2-app-kit = "0.3"
 objc2-core-foundation = "0.3"
 objc2-quick-look-thumbnailing = { version = "0.3", default-features = false, features = ["std", "QLThumbnailGenerationRequest", "QLThumbnailGenerator", "QLThumbnailRepresentation", "bitflags", "block2", "objc2-core-foundation", "objc2-core-graphics"] }
+parking_lot = "0.12"
 plist = "1"
 libc = "0.2"
 mimalloc = { version = "0.1", default-features = false }
