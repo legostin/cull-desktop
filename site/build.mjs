@@ -129,6 +129,7 @@ try {
   <div class="wide">
     <h2>${t.more.h}</h2>
     <div class="more">${t.more.items.map(([h, p]) => `<div><h3>${h}</h3><p>${p}</p></div>`).join("")}</div>
+    ${clip("media")}
   </div>
 </section>
 
